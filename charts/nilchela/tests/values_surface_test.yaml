@@ -260,19 +260,82 @@ tests:
           path: data["mise.toml"]
           pattern: 'go = "1\.27\.1"'
 
-  - it: renders a nested tool map as a TOML sub-table
+  - it: renders a tool-options map as a TOML inline table
+    # A map of options is the same TOML table as [tools.rust], written inline.
+    # Inline because nesting then needs no ordering: a sub-table header is only
+    # legal after every plain key of its parent, and a renderer that has to get
+    # that right for `platforms` inside options is a renderer that will get it
+    # wrong. Values nest, and TOML inline tables nest with them.
     set:
       mise.tools.rust.version: "1.83.0"
+      mise.tools.rust.profile: default
     documentSelector:
       path: kind
       value: ConfigMap
     asserts:
       - matchRegex:
           path: data["mise.toml"]
-          pattern: "\\[tools\\.rust\\]"
+          pattern: '(?m)^rust = \{profile = "default", version = "1\.83\.0"\}$'
+
+  - it: renders a list of versions as a TOML array
+    # mise installs every version in the array.
+    set:
+      mise.tools.python:
+        - "3.14.7"
+        - "3.13.5"
+    documentSelector:
+      path: kind
+      value: ConfigMap
+    asserts:
       - matchRegex:
           path: data["mise.toml"]
-          pattern: 'version = "1\.83\.0"'
+          pattern: '(?m)^python = \["3\.14\.7", "3\.13\.5"\]$'
+
+  - it: renders one options table per version in a list
+    # mise reads an array element by element, each with its own options, so
+    # components can differ per toolchain (jdx/mise#6254).
+    set:
+      mise.tools.rust:
+        - version: "1.100.1"
+          profile: default
+          components: "rustfmt,clippy"
+        - version: "1.89.0"
+          profile: minimal
+    documentSelector:
+      path: kind
+      value: ConfigMap
+    asserts:
+      - matchRegex:
+          path: data["mise.toml"]
+          pattern: '(?m)^rust = \[\{components = "rustfmt,clippy", profile = "default", version = "1\.100\.1"\}, \{profile = "minimal", version = "1\.89\.0"\}\]$'
+
+  - it: renders a list that mixes version strings and options tables
+    # Both element types in one array are legal: a bare version carries no
+    # options, an inline table carries its own.
+    set:
+      mise.tools.mixed:
+        - "1.0"
+        - version: "2.0"
+          components: miri
+    documentSelector:
+      path: kind
+      value: ConfigMap
+    asserts:
+      - matchRegex:
+          path: data["mise.toml"]
+          pattern: '(?m)^mixed = \["1\.0", \{components = "miri", version = "2\.0"\}\]$'
+
+  - it: renders a null option value as a render failure, not as invalid TOML
+    # The schema refuses a null *tool* value itself, but says nothing about the
+    # inside of an options table — a null there would render `url = `, which
+    # mise fails on at pod start. Failing the template names the mistake where
+    # it was made.
+    set:
+      mise.tools.go.version: "1.27.1"
+      mise.tools.go.platforms.linux-x64.url: null
+    asserts:
+      - failedTemplate:
+          errorMessage: "mise.toml: a null value has no TOML form — remove the key or give it a value"
 
   - it: quotes a tool key that is not a legal TOML bare key, and only that key
     # `pipx:` and `cargo:` are mise backend qualifiers, and a colon is not legal

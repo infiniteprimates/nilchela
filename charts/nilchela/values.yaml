@@ -38,8 +38,23 @@ mise:
   # Pin exactly. A range makes mise resolve over the network on every start, which
   # throws away the warm-volume fast path.
   #
-  # Nested maps become TOML sub-tables, e.g. rust: { version: "...", profile: default }
-  # renders as [tools.rust].
+  # An entry is whatever mise accepts for that tool, and the chart renders it as
+  # written rather than picking a shape for you:
+  #
+  #   gh: "2.100.0"                     # one version
+  #   python: ["3.14.7", "3.13.5"]      # several; mise installs all of them
+  #   rust: { version: "...", profile: default }        # tool options
+  #   rust:                             # options per version
+  #     - { version: "1.100.1", profile: default, components: "rustfmt,clippy" }
+  #     - { version: "1.89.0", profile: minimal }
+  #
+  # Nested maps and lists render as TOML inline tables and arrays, so an option
+  # that is itself a table (`platforms`, `install_env`) needs no special form.
+  #
+  # Multi-version entries and the default toolchain: mise does not reliably take
+  # the first entry as the default — it follows what it installed last — so pin
+  # the one you want `cargo`/`rustc` to mean in `env` below (RUSTUP_TOOLCHAIN),
+  # or invoke the other with `cargo +1.89.0`.
   tools: {}
     # go: "1.27.1"
     # node: "24.20.0"

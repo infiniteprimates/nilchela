@@ -518,26 +518,20 @@ configMaps:
       mise.toml: |
         # Rendered from .Values.mise.tools — pin exactly, no ranges.
         #
+        # Each entry is rendered by its shape, and the shape is mise's, not the
+        # chart's: a version string, a list of versions, a table of tool options,
+        # or a list of those — one per version, each with its own options, which
+        # mise reads element by element. See templates/_toml.tpl for why that
+        # renderer recurses instead of enumerating the shapes mise documents.
+        #
         # Keys are quoted only where TOML requires it. A mise backend-qualified
         # tool name (`pipx:trash-cli`, `cargo:resvg`) carries a colon, which is
         # not legal in a TOML bare key: rendered unquoted, the document does not
         # parse, and `mise install` — the install container's entire job — fails
-        # before the pod ever starts. Quoting only when the key cannot stand bare
-        # keeps the common case (`gh = "..."`, `[tools.rust]`) in the shape a
-        # reader expects.
+        # before the pod ever starts.
         [tools]
         {{- range $k, $val := $tools }}
-        {{- if not (kindIs "map" $val) }}
-        {{ if regexMatch "^[A-Za-z0-9_-]+$" $k }}{{ $k }}{{ else }}{{ $k | quote }}{{ end }} = {{ $val | quote }}
-        {{- end }}
-        {{- end }}
-        {{- range $k, $val := $tools }}
-        {{- if kindIs "map" $val }}
-        [tools.{{ if regexMatch "^[A-Za-z0-9_-]+$" $k }}{{ $k }}{{ else }}{{ $k | quote }}{{ end }}]
-        {{- range $ik, $iv := $val }}
-        {{ $ik }} = {{ if kindIs "string" $iv }}{{ $iv | quote }}{{ else }}{{ $iv }}{{ end }}
-        {{- end }}
-        {{- end }}
+        {{ include "nilchela.tomlKey" $k }} = {{ include "nilchela.tomlValue" $val }}
         {{- end }}
 
         {{- with $miseEnv }}

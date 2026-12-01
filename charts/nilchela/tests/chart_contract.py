@@ -646,6 +646,103 @@ def check_toolenv(manifests: list[dict], checker: Checker) -> None:
         )
 
 
+def check_tool_shapes(chart_dir: str, release_name: str, checker: Checker) -> None:
+    """The `mise.tools` -> `mise.toml` [tools] mapping, for every entry shape.
+
+    The chart does not own mise's file format, so it renders whatever shape the
+    deployment wrote, recursively (templates/_toml.tpl): a version string, a list
+    of versions, a table of tool options, or a list of those — one per version,
+    each with its own options, which is how mise reads an array element.
+
+    This render is made here rather than taken as another argument for the same
+    reason a check with a default of "do not check" fails the lesson it repeats:
+    an extra required render means editing `.github/workflows/`, which agents
+    cannot push, so the check would only ever run where someone remembered to
+    pass it. `helm` is already a hard dependency of this script (`helm package`
+    below), so rendering one more values file costs nothing.
+
+    Asserted on the parsed document, not the text: a render that produces
+    something mise cannot read must fail the build, not the pod.
+    """
+    values = """\
+mise:
+  tools:
+    gh: "2.100.0"
+    python: ["3.14.7", "3.13.5"]
+    rust:
+      - version: "1.100.1"
+        profile: default
+        components: "rustfmt,clippy"
+      - version: "1.89.0"
+        profile: minimal
+    mixed: ["1.0", {version: "2.0", components: miri}]
+    "http:my-tool":
+      version: "1.0.0"
+      lazy: true
+      platforms:
+        linux-x64:
+          url: "https://example.com/my-tool.tar.gz"
+"""
+    with tempfile.TemporaryDirectory() as destination:
+        values_path = os.path.join(destination, "tool-shapes-values.yaml")
+        with open(values_path, "w", encoding="utf-8") as handle:
+            handle.write(values)
+        result = subprocess.run(
+            ["helm", "template", release_name, chart_dir, "-f", values_path],
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode != 0:
+            checker.check(
+                "mise.tools renders for every entry shape", False, result.stderr.strip()
+            )
+            return
+        manifests = [doc for doc in yaml.safe_load_all(result.stdout) if doc]
+
+    mise_toml = mise_toml_from(by_kind(manifests, "ConfigMap"))
+    try:
+        tools = (tomllib.loads(mise_toml).get("tools") or {})
+    except tomllib.TOMLDecodeError as error:
+        checker.check("every mise.tools shape renders parseable TOML", False, str(error))
+        return
+    checker.check("every mise.tools shape renders parseable TOML", True)
+
+    checker.check(
+        "a single version renders as a string",
+        tools.get("gh") == "2.100.0",
+        repr(tools.get("gh")),
+    )
+    checker.check(
+        "a list of versions renders as a TOML array, in order",
+        tools.get("python") == ["3.14.7", "3.13.5"],
+        repr(tools.get("python")),
+    )
+    checker.check(
+        "one options table per version renders as an array of tables",
+        tools.get("rust")
+        == [
+            {"version": "1.100.1", "profile": "default", "components": "rustfmt,clippy"},
+            {"version": "1.89.0", "profile": "minimal"},
+        ],
+        repr(tools.get("rust")),
+    )
+    checker.check(
+        "a list mixing a version string and an options table keeps each element",
+        tools.get("mixed") == ["1.0", {"version": "2.0", "components": "miri"}],
+        repr(tools.get("mixed")),
+    )
+    checker.check(
+        "nested option tables, lists and booleans render as TOML, with the key quoted",
+        tools.get("http:my-tool")
+        == {
+            "version": "1.0.0",
+            "lazy": True,
+            "platforms": {"linux-x64": {"url": "https://example.com/my-tool.tar.gz"}},
+        },
+        repr(tools.get("http:my-tool")),
+    )
+
+
 def check_probes(manifests: list[dict], checker: Checker) -> None:
     """Probes, against a render with the Service **disabled**:
 
@@ -1016,6 +1113,8 @@ def main(argv: list[str]) -> int:
     print()
     primary = load_manifests(args.rendered)
     run_checks(primary, args.chart_dir, checker)
+    print("mise.tools entry shapes: rendered here\n")
+    check_tool_shapes(args.chart_dir, args.release_name, checker)
     print(f"mise.env mapping: {args.toolenv_render}\n")
     check_toolenv(load_manifests(args.toolenv_render), checker)
     print(f"probes: {args.probes_render}\n")

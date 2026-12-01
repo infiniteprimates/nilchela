@@ -25,7 +25,8 @@
       "properties": {
         "tools": {
           "type": "object",
-          "description": "mise [tools] table. Values are version strings, or a map of tool options (rendered as a TOML sub-table). Declarative: a tool or version that leaves this table is pruned from the tools volume by the installer's init container, which fails the rollout if the prune fails. There is no switch to turn the prune off, and an empty table prunes every toolchain."
+          "description": "mise [tools] table, keyed as mise.toml is written. An entry is a version string, an array of versions, a table of tool options, or an array of those — one entry per version, each with its own options. Values are rendered recursively as TOML inline tables and arrays, so nested options such as `platforms` need no special form. Declarative: a tool or version that leaves this table is pruned from the tools volume by the installer's init container, which fails the rollout if the prune fails. There is no switch to turn the prune off, and an empty table prunes every toolchain.",
+          "additionalProperties": { "type": ["string", "array", "object"] }
         },
         "env": {
           "type": "object",
