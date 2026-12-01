@@ -6,7 +6,7 @@ single-replica StatefulSet with its volumes, its `mise.toml` ConfigMap, the
 ownership model the image expects, and a ClusterIP Service in front of the
 ZeroClaw gateway.
 
-- Chart version: `0.2.3` · App version: `0.1.2` (the image tag it deploys)
+- Chart version: `0.2.4` · App version: `0.1.2` (the image tag it deploys)
 - Requires Kubernetes `>= 1.31` (the render library's floor) and Helm 3.x
 
 Consume the published artifact — no clone, no `repo add`:
@@ -158,9 +158,13 @@ helm upgrade --install nilchela charts/nilchela --set mise.tools.go=1.27.1
 mise:
   tools:
     go: "1.27.1"
+    python: ["3.14.7", "3.13.5"]  # a list: mise installs every version
     rust:
-      version: "1.83.0"
-      profile: default        # a map renders as the [tools.rust] sub-table
+      - version: "1.100.1"        # a list of maps: options per version
+        profile: default
+        components: "rustfmt,clippy"
+      - version: "1.89.0"
+        profile: minimal
   env:                        # rendered into mise.toml's [env]
     CARGO_HOME: /cache/cargo        # Rust — crate registry + build artifacts
     GOMODCACHE: /cache/go/pkg/mod   # Go — module cache
@@ -171,6 +175,17 @@ mise:
 env:                          # pod-level env for the daemon, verbatim
   ZEROCLAW_models__default: "..."
 ```
+
+An entry is rendered by its shape, and the shapes are mise's rather than the
+chart's: a version string, a list of versions, a table of tool options, or a list
+of those — one per version, each with its own options. Values nest to any depth
+because mise's options do, so a `platforms` or `install_env` table needs no
+special form. What you write is what `mise.toml` says.
+
+A multi-version entry does not make the first version the default: mise selects
+the toolchain it installed last. Pin the one plain `cargo`/`rustc` should mean in
+`mise.env` (`RUSTUP_TOOLCHAIN: "1.100.1"`), or call the other as
+`cargo +1.89.0`.
 
 That is the common set, one entry per toolchain that keeps a cache of its own.
 Each variable belongs to a single tool, so take only the lines for the tools you
