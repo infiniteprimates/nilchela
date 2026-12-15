@@ -160,6 +160,26 @@ to child processes, and the entrypoint sets `PATH` via `mise env` — but it is
 the lever if you want to source everything dynamically instead of relying on
 the entrypoint-provided `PATH` and configured `[env]`.
 
+### Three defaults that changed in ZeroClaw 0.9.1
+
+Each of these fails quietly rather than loudly, which is why they are worth
+checking when you bump the base image.
+
+- **Built-in skills are off unless a profile asks for them.**
+  `runtime_profiles.<profile>.builtin_skills` now defaults to false, so no agent
+  gets the built-in `zeroclaw` documentation skill unless its profile sets it
+  true. Nothing warns — the agent simply never reaches for the docs. To keep it,
+  set `builtin_skills = true` in the relevant `[runtime_profiles.<profile>]`.
+- **A disabled channel no longer sends.** Cron and one-off output addressed to a
+  channel instance with `enabled = false` is dropped while the run still reports
+  success. Set `enabled = true` on every instance that should keep sending.
+- **More credential and history files are refused by default.** The default Unix
+  policy now denies `~/.netrc`, package-manager credentials, Docker and
+  Kubernetes config, and shell history, plus the macOS user-state directories.
+  `glob_search` also applies the allowed-root check to `~/…` patterns, so a
+  search rooted there is refused unless the pattern sits under an allowed root.
+  Audit any workflow that reads those locations, and keep the exceptions narrow.
+
 ### Storage model
 
 | Path | Purpose | Ownership | Lifecycle |
