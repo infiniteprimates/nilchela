@@ -1,49 +1,35 @@
 # PROVENANCE — nilchela-enhanced
 
 The enhanced image is built from upstream `zeroclaw-labs/zeroclaw`'s own
-`Dockerfile.debian` at a pinned commit, plus `enhanced.patch`. This file
-records that pin.
+`Dockerfile.debian` at a pinned commit, plus `enhanced.patch`. The pin's
+values — repository, version tag, commit sha — live in one machine-readable
+place, [`pin.json`](pin.json), which the build workflow reads. Do not repeat
+them here.
 
-## Upstream pin
+## Why the commit sha is the pin
 
-| field | value |
-|---|---|
-| repository | `zeroclaw-labs/zeroclaw` (public; MIT / Apache-2.0) |
-| version tag | `v0.9.1` |
-| commit sha | `3dfe4a2932fcca1ba14b29137ecfdab5639ba048` |
+A git tag is a movable label. A commit sha is the content address of the whole
+source tree the build compiles — `Dockerfile.debian` included: change any byte
+of that file and the commit sha changes with it. So no copy of the Dockerfile
+is committed here and no separate checksum is kept; the build context is the
+upstream source tree at the pinned commit (`COPY . .` needs the whole repo),
+and the file arrives with the tree.
 
-**The commit sha is the pin.** A tag is a movable label; a git commit is the
-content address of the source tree the build compiles, `Dockerfile.debian`
-included. Change any byte of that file and the commit sha changes with it — so
-no separate checksum of the Dockerfile is recorded, and no copy of it is
-committed here: the build context is the upstream source tree at the pinned
-commit (`COPY . .` needs the whole repo), so the file arrives with the tree.
+The tag travels alongside the commit because it is the release name a human
+reads; a bump moves both.
 
-The pin lives in this repo file, not in a workflow: workflow files are
-human-only changes, and a version bump must be able to update the pin in a PR.
+The pin lives in a repo file, never in a workflow: workflow files are
+human-only changes, and a bump must be able to update the pin through a PR.
 
-## Fetch procedure
+## How it is enforced
 
-Fetch the upstream source at the pinned commit; that tree is the build context.
-Depth 1 is enough — the build needs the tree at the pin, not upstream's history.
+The implementation is the enhanced-image build workflow and `rebase.sh`; this
+outline exists so the intent is readable without reading them:
 
-```sh
-# 1. the tag must still resolve to the pinned commit
-test "$(git ls-remote https://github.com/zeroclaw-labs/zeroclaw \
-    refs/tags/v0.9.1 | cut -f1)" = \
-  "3dfe4a2932fcca1ba14b29137ecfdab5639ba048"
-
-# 2. fetch a depth-1 tree at the pinned commit
-git init src
-git -C src fetch --depth 1 https://github.com/zeroclaw-labs/zeroclaw \
-  3dfe4a2932fcca1ba14b29137ecfdab5639ba048
-git -C src checkout --detach FETCH_HEAD
-
-# 3. the checked-out tree must be the pinned commit
-test "$(git -C src rev-parse HEAD)" = \
-  "3dfe4a2932fcca1ba14b29137ecfdab5639ba048"
-```
-
-A tag that resolves to a different commit fails at step 1; a fetch that does
-not yield the pinned commit fails at step 3. `enhanced.patch` is then applied
-to `src/Dockerfile.debian` before the build (see `docker/enhanced/`).
+1. Read `pin.json`.
+2. Resolve the version tag to a commit; assert it equals the pinned commit — a
+   moved tag fails loudly.
+3. Check out the upstream source tree at the pinned commit, depth 1 — the tree
+   at the pin, not history.
+4. Assert the checked-out commit equals the pin.
+5. Apply `enhanced.patch` to `Dockerfile.debian`, then build.
