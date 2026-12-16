@@ -33,3 +33,18 @@ outline exists so the intent is readable without reading them:
    at the pin, not history.
 4. Assert the checked-out commit equals the pin.
 5. Apply `enhanced.patch` to `Dockerfile.debian`, then build.
+
+## Cargo features
+
+Over upstream's official feature set the image adds three:
+
+| added feature | why |
+|---|---|
+| `sandbox-landlock` | primary driver — the only sandbox usable in-container |
+| `observability-otel` | metrics/traces export; nilchela runs a collector |
+| `webauthn` | hardware-token second factor for dashboard sign-in |
+
+`provider-github` and `provider-gitea` are not listed: `channel-git` already
+enables both, so the official image compiles them today. The exact
+`ZEROCLAW_CARGO_FLAGS` string is the patched ARG default in `enhanced.patch` —
+not repeated here.
