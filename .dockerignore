@@ -1,21 +1,19 @@
-# Docker build context exclusions — keep the image build context lean.
-# The image COPYs nothing from the repo (toolchains install at runtime), but
-# excluding these keeps the context small and prevents accidentally shipping
-# repo/CI artifacts into the build.
-.git
-.github
-.gitignore
-.dockerignore
-README.md
-*.md
-
-# LICENSE files are deliberately NOT excluded. The image copies LICENSE-MIT,
-# LICENSE-APACHE and NOTICE into /usr/share/doc/nilchela/ so the license
-# obligation travels with the published artefact. A `LICENSE*` exclusion here
-# would make that COPY fail.
-
-# Helm chart, docs, and their assets — the image build needs none of them, and a
-# resolved chart carries a dependency archive that has no business in the build
-# context.
-charts/
-docs/
+# Docker build context — an allowlist, not a denylist.
+#
+# The image's only repo inputs are the three licence files its Dockerfile
+# COPYs into /usr/share/doc/nilchela/: LICENSE-MIT, LICENSE-APACHE, NOTICE.
+# Nothing else in the repo is a build input. So `*` excludes the whole tree
+# and the negations put back exactly what the build reads: a new file or
+# directory (docker/, charts/, docs/, artifacthub/, ...) is out of the
+# context by default instead of having to be remembered here.
+#
+# This file binds to the build-context ROOT — the repo root passed to
+# `docker build -f docker/basic/Dockerfile .` — NOT to the Dockerfile's
+# directory. Moving it into docker/basic/ would silently stop it applying.
+# The Dockerfile itself is still sent to the builder even though it is
+# excluded here (the builder needs it to run the build); it just cannot be
+# COPY'd, which it never is.
+*
+!LICENSE-MIT
+!LICENSE-APACHE
+!NOTICE
