@@ -10,7 +10,7 @@ the image-side detail.
 
 ```bash
 docker build \
-  -f Dockerfile \
+  -f docker/basic/Dockerfile \
   -t nilchela:dev \
   .
 ```
@@ -19,7 +19,7 @@ Override the base or `mise` version via build args:
 
 ```bash
 docker build \
-  -f Dockerfile \
+  -f docker/basic/Dockerfile \
   --build-arg ZEROCLAW_VERSION=0.9.1 \
   --build-arg MISE_VERSION=v2026.9.3 \
   -t nilchela:dev \

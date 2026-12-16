@@ -12,7 +12,7 @@ Thanks for contributing to **nilchela**. This is a small, focused project, so th
 ```bash
 git clone https://github.com/infiniteprimates/nilchela.git
 cd nilchela
-docker build -f Dockerfile -t nilchela:dev .
+docker build -f docker/basic/Dockerfile -t nilchela:dev .
 ```
 
 See the README for the full local-emulation and deployment flow.
@@ -135,7 +135,7 @@ A remediation commit moves the pull request's head, and the ruleset dismisses st
 - TOML, Dockerfile, YAML and Python are the primary formats. Follow the existing comment style — the files are self-documenting by design.
 - YAML examples for *consumers* live in the consuming repo; this repo ships the image recipe and the reference chart under [`charts/nilchela`](charts/nilchela).
 
-The key design decisions (the `[tools]` vs `[env]` split, the storage/ownership model, the no-`fsGroup` rationale) are explained inline in [`Dockerfile`](Dockerfile) and the README.
+The key design decisions (the `[tools]` vs `[env]` split, the storage/ownership model, the no-`fsGroup` rationale) are explained inline in [`docker/basic/Dockerfile`](docker/basic/Dockerfile) and the README.
 
 ## Maintainers
 

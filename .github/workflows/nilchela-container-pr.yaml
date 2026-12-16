@@ -37,7 +37,7 @@ jobs:
         uses: docker/build-push-action@v7
         with:
           context: .
-          file: ./Dockerfile
+          file: ./docker/basic/Dockerfile
           push: false
           platforms: linux/amd64,linux/arm64
           # No build-args: versions default from the Dockerfile ARG lines,
