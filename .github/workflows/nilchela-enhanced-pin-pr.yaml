@@ -1,0 +1,40 @@
+# Enhanced-pin validation — the PR gate for docker/enhanced/.
+#
+# Asserts the two invariants the enhanced image rests on:
+#   1. pin.json's tag still resolves upstream to pin.json's commit — a moved
+#      tag fails loudly rather than drifting silently.
+#   2. enhanced.patch still applies cleanly to upstream's Dockerfile.debian at
+#      that commit.
+#
+# Both checks are `docker/enhanced/rebase.py --check`; the same script's bump
+# mode (`rebase.py <new-tag>`) is how the pin moves.
+#
+# HUMAN-COMMITTED BY DESIGN. The GitHub App has no `workflows` permission, so an
+# agent cannot create or update this file -- GitHub rejects the push outright:
+#
+#   refusing to allow a GitHub App to create or update workflow
+#   `.github/workflows/nilchela-enhanced-pin-pr.yaml` without `workflows` permission
+#
+# No paths filter: Chart PR and Container PR have none, and a required check
+# that is path-filtered leaves non-matching PRs waiting forever for a status
+# that never reports.
+
+name: Nilchela Enhanced Pin PR
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  enhanced-pin:
+    name: Enhanced Pin
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Pin resolves to its commit, and enhanced.patch applies
+        run: python3 docker/enhanced/rebase.py --check
