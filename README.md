@@ -85,7 +85,7 @@ Full values reference, naming rules, and the reasoning behind the no-`fsGroup` o
 Build it:
 
 ```bash
-docker build -f Dockerfile -t nilchela:dev .
+docker build -f docker/basic/Dockerfile -t nilchela:dev .
 ```
 
 Emulate the pod locally before you put it in a cluster — the pod's ownership model is the part that fails quietly:
@@ -126,7 +126,7 @@ Registry details and how to point the image workflow at a different registry: [`
 
 ## Testing
 
-QA is done against a locally built image before any deploy: build with `docker build -f Dockerfile -t nilchela:dev .`, then run the local-emulation `docker run` sequence above (config staging, cache ownership, init/tool install, main container). Verify the end-state, not the steps: the running container must land on the unprivileged `65534` uid and resolve its installed tools through the `mise` shims.
+QA is done against a locally built image before any deploy: build with `docker build -f docker/basic/Dockerfile -t nilchela:dev .`, then run the local-emulation `docker run` sequence above (config staging, cache ownership, init/tool install, main container). Verify the end-state, not the steps: the running container must land on the unprivileged `65534` uid and resolve its installed tools through the `mise` shims.
 
 ---
 
@@ -154,4 +154,4 @@ PRs welcome. Keep the two design invariants intact:
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the full guide. The code of conduct is in [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), and the security policy in [SECURITY.md](SECURITY.md).
 
-The key design decisions (the `[tools]` vs `[env]` split, storage tiers, the no-`fsGroup` ownership model) are explained inline in [`Dockerfile`](Dockerfile), [`docs/docker.md`](docs/docker.md), and the chart's own README.
+The key design decisions (the `[tools]` vs `[env]` split, storage tiers, the no-`fsGroup` ownership model) are explained inline in [`docker/basic/Dockerfile`](docker/basic/Dockerfile), [`docs/docker.md`](docs/docker.md), and the chart's own README.
