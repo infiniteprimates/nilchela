@@ -36,7 +36,7 @@ outline exists so the intent is readable without reading them:
 
 ## Cargo features
 
-Over upstream's official v0.9.1 feature set the image adds three:
+Over upstream's official feature set the image adds three:
 
 | added feature | why |
 |---|---|
