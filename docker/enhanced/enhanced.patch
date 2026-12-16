@@ -9,3 +9,22 @@
  # >>> end generated:docker-features-arg <<<
  
  # No `.git` in the build context (`.dockerignore`); the commit is passed in here.
+@@ -259,3 +259,18 @@
+     CMD ["zeroclaw", "status", "--format=exit-code"]
+ ENTRYPOINT ["zeroclaw"]
+ CMD ["daemon"]
++
++# ── Stage: artifact seam (nilchela patch) ────────────────────
++# Stage the build outputs so a runtime image can be assembled from them without
++# recompiling, and without depending on upstream's release-tarball layout — which
++# carries a zeroclaw-data/ directory that has no source in this repo at the tag.
++# Consume with:
++#   docker build --target binaries -t zc-bin:<arch> .
++#   docker build --build-arg BIN=zc-bin:<arch> -f <runtime Dockerfile> .
++# `cp -a`, not `cp -r`: /zeroclaw-data is chowned 65534 in the builder above and
++# a plain copy would hand it back to root.
++FROM builder AS binaries
++RUN mkdir -p /out/web && \
++    cp -a /app/zeroclaw /app/zerocode /out/ && \
++    cp -a /app/web/dist/. /out/web/ && \
++    cp -a /zeroclaw-data /out/zeroclaw-data
