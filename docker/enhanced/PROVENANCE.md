@@ -23,8 +23,9 @@ human-only changes, and a bump must be able to update the pin through a PR.
 
 ## How it is enforced
 
-The implementation is the enhanced-image build workflow and `rebase.sh`; this
-outline exists so the intent is readable without reading them:
+The implementation is the enhanced-image build workflow, the `Enhanced Pin` PR
+check, and `rebase.py`; this outline exists so the intent is readable without
+reading them:
 
 1. Read `pin.json`.
 2. Resolve the version tag to a commit; assert it equals the pinned commit — a
