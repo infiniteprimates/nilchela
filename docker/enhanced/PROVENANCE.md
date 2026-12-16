@@ -25,6 +25,7 @@ human-only changes, and a version bump must be able to update the pin in a PR.
 ## Fetch procedure
 
 Fetch the upstream source at the pinned commit; that tree is the build context.
+Depth 1 is enough — the build needs the tree at the pin, not upstream's history.
 
 ```sh
 # 1. the tag must still resolve to the pinned commit
@@ -32,9 +33,10 @@ test "$(git ls-remote https://github.com/zeroclaw-labs/zeroclaw \
     refs/tags/v0.9.1 | cut -f1)" = \
   "3dfe4a2932fcca1ba14b29137ecfdab5639ba048"
 
-# 2. fetch the source tree at the pinned commit
-git clone --no-checkout https://github.com/zeroclaw-labs/zeroclaw src
-git -C src fetch --depth 1 origin 3dfe4a2932fcca1ba14b29137ecfdab5639ba048
+# 2. fetch a depth-1 tree at the pinned commit
+git init src
+git -C src fetch --depth 1 https://github.com/zeroclaw-labs/zeroclaw \
+  3dfe4a2932fcca1ba14b29137ecfdab5639ba048
 git -C src checkout --detach FETCH_HEAD
 
 # 3. the checked-out tree must be the pinned commit
