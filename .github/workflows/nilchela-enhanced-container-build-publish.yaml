@@ -1,0 +1,301 @@
+# Build & publish the nilchela-enhanced image to GHCR on version tags only.
+#
+# The enhanced image is assembled in two builds (see docker/enhanced/Dockerfile):
+#   1. upstream's Dockerfile.debian at the pin in docker/enhanced/pin.json, with
+#      enhanced.patch applied, built to its `binaries` stage;
+#   2. this repo's runtime Dockerfile, from those artifacts, on Debian trixie.
+# The binaries stage crosses the two buildx invocations as a local OCI layout
+# named build context (`--build-context bin=oci-layout://zc-bin-oci`,
+# `--build-arg BIN=bin`) — no registry intermediate, no local image store.
+#
+# MULTI-ARCH: one native runner per architecture, never one
+# `buildx --platform linux/amd64,linux/arm64` invocation. A single invocation
+# picks ubuntu-26.04 (amd64) and runs the arm64 leg under QEMU, and rustc under
+# QEMU is what OOM'd at 16 GiB. Each leg pushes its image by digest only; the
+# `merge` job creates the multi-arch index, signs it and applies the tags — so
+# a failed leg, gate or signature never leaves a tagged image.
+#
+# The Trivy gate is fixable-only: `--ignore-unfixed` — an unfixable base CVE
+# must not block every build (policy: S3.2). SBOM and provenance attestations
+# ride on the index the merge job creates.
+#
+# HUMAN-COMMITTED BY DESIGN. The GitHub App has no `workflows` permission, so an
+# agent cannot create or update this file -- GitHub rejects the push outright:
+#
+#   refusing to allow a GitHub App to create or update workflow
+#   `.github/workflows/nilchela-enhanced-container-build-publish.yaml` without `workflows` permission
+#
+# Mirrors nilchela-container-build-publish.yaml (the basic image, which still
+# builds both platforms from one runner under QEMU; S2.1 moves it to this
+# native matrix).
+name: Nilchela Enhanced Container Build and Publish
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]   # release only: v<semver> tags
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}-enhanced   # infiniteprimates/nilchela-enhanced
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 150
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            platform: linux/amd64
+            runner: ubuntu-26.04
+          - arch: arm64
+            platform: linux/arm64
+            runner: ubuntu-26.04-arm
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Read the upstream pin
+        id: pin
+        run: |
+          {
+            echo "repo=$(jq -r .repo docker/enhanced/pin.json)"
+            echo "tag=$(jq -r .tag docker/enhanced/pin.json)"
+            echo "commit=$(jq -r .commit docker/enhanced/pin.json)"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Pin resolves to its commit, and enhanced.patch applies
+        run: python3 docker/enhanced/rebase.py --check
+
+      - name: Checkout the pinned upstream source
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ steps.pin.outputs.repo }}
+          ref: ${{ steps.pin.outputs.commit }}
+          path: upstream
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Apply enhanced.patch to upstream's Dockerfile.debian
+        run: git -C upstream apply ../docker/enhanced/enhanced.patch
+
+      - name: Free disk space
+        run: |
+          # The runner SSD is ~14 GB and a cold Rust build plus its caches
+          # needs more; drop toolchains this job never touches.
+          sudo rm -rf \
+            /usr/local/lib/android \
+            /usr/share/dotnet \
+            /opt/ghc \
+            /opt/hostedtoolcache/CodeQL \
+            /usr/local/share/boost \
+            /usr/share/swift \
+            /usr/local/.ghcup \
+            /usr/local/graalvm \
+            /usr/local/share/chromium
+          sudo apt-get clean
+          df -h /
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Generate image labels
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          # The action emits org.opencontainers.image.description as an empty
+          # label while the repository has no description — override it.
+          labels: |
+            org.opencontainers.image.description=Full ZeroClaw dev image: Debian trixie runtime with sandbox-landlock, mise-managed toolchains installed at runtime.
+
+      - name: Build the upstream binaries stage (native ${{ matrix.arch }})
+        run: |
+          docker buildx build \
+            --platform ${{ matrix.platform }} \
+            --target binaries \
+            --build-arg ZEROCLAW_BUILD_ID=${{ steps.pin.outputs.commit }} \
+            --output type=oci,dest=zc-bin-oci,tar=false \
+            -f upstream/Dockerfile.debian \
+            upstream
+
+      - name: Build and push the enhanced image by digest (native ${{ matrix.arch }})
+        id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ./docker/enhanced/Dockerfile
+          platforms: ${{ matrix.platform }}
+          build-contexts: |
+            bin=oci-layout://zc-bin-oci
+          build-args: |
+            BIN=bin
+          labels: ${{ steps.meta.outputs.labels }}
+          outputs: type=image,name=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }},push-by-digest=true,name-canonical=true,oci-mediatypes=true,push=true
+          provenance: mode=max
+          sbom: true
+
+      - name: Install Trivy
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/aquasecurity/trivy/v0.77.0/contrib/install.sh \
+            | sudo sh -s -- -b /usr/local/bin v0.77.0
+
+      - name: Assert build id, record the baseline, run the Trivy gate
+        run: |
+          set -euo pipefail
+          REF="${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ steps.build.outputs.digest }}"
+          docker pull "$REF"
+
+          # ZEROCLAW_BUILD_ID was passed to the binaries stage; the binary must
+          # name the pinned commit, not `(unknown)`.
+          version=$(docker run --rm --entrypoint /usr/local/bin/zeroclaw "$REF" --version)
+          echo "zeroclaw --version: $version"
+          case "$version" in
+            *"(unknown)"*)
+              echo "::error::zeroclaw --version reports an unknown build id"
+              exit 1 ;;
+            *"${{ steps.pin.outputs.commit }}"*) ;;
+            *)
+              echo "::error::zeroclaw --version does not name the pinned commit ${{ steps.pin.outputs.commit }}"
+              exit 1 ;;
+          esac
+
+          # Full scan (all severities) for the baseline record; the gate below
+          # runs Trivy's own policy rather than a re-implementation.
+          trivy image --no-progress --platform ${{ matrix.platform }} \
+            --format json --output trivy.json "$REF"
+
+          {
+            echo "### nilchela-enhanced — \`${{ matrix.platform }}\`"
+            echo
+            echo "- image size (uncompressed): $(docker image inspect --format '{{.Size}}' "$REF") bytes"
+            echo "- zeroclaw --version: \`${version}\`"
+            echo "- binary sha256:"
+            docker run --rm --entrypoint sha256sum "$REF" \
+              /usr/local/bin/zeroclaw /usr/local/bin/zerocode \
+              | sed 's/^\([0-9a-f]*\)  \(.*\)$/- `\1` \2/'
+            echo "- Trivy 0.77.0: $(jq -r '[.Results[]?.Vulnerabilities[]?.Severity] | group_by(.) | map("\(.[0])=\(length)") | join(" ")' trivy.json)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          # The gate: fixable CRITICAL/HIGH only — an unfixable base CVE must
+          # not block every build.
+          trivy image --no-progress --platform ${{ matrix.platform }} \
+            --ignore-unfixed --severity CRITICAL,HIGH --exit-code 1 "$REF"
+
+      - name: Upload the pushed digest
+        run: |
+          printf '%s\n' "${{ steps.build.outputs.digest }}" > "digest-${{ matrix.arch }}.txt"
+          cat "digest-${{ matrix.arch }}.txt"
+
+      - name: Upload digest artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: digest-${{ matrix.arch }}
+          path: digest-${{ matrix.arch }}.txt
+
+  merge:
+    name: Merge, sign and tag
+    needs: build
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+      id-token: write   # cosign keyless signing (GitHub OIDC)
+    steps:
+      - name: Download the per-arch digests
+        uses: actions/download-artifact@v8
+        with:
+          pattern: digest-*
+          path: digests
+          merge-multiple: true
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Generate image tags
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=sha
+
+      - name: Create the multi-arch index and apply the tags
+        id: merge
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          set -euo pipefail
+          sources=()
+          for f in digests/digest-*.txt; do
+            sources+=("${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@$(tr -d '[:space:]' < "$f")")
+          done
+          if [ "${#sources[@]}" -ne 2 ]; then
+            echo "::error::expected 2 per-arch digests, found ${#sources[@]}"
+            exit 1
+          fi
+          tag_args=()
+          while IFS= read -r tag; do
+            [ -n "$tag" ] && tag_args+=(-t "$tag")
+          done <<< "$TAGS"
+          docker buildx imagetools create \
+            --metadata-file merge-metadata.json \
+            --annotation "index:io.artifacthub.package.readme-url=https://raw.githubusercontent.com/infiniteprimates/nilchela/main/README.md" \
+            --annotation "index:io.artifacthub.package.logo-url=https://raw.githubusercontent.com/infiniteprimates/nilchela/main/docs/assets/nilchela-logo.svg" \
+            "${tag_args[@]}" \
+            "${sources[@]}"
+          digest=$(jq -r '."containerimage.digest" // ."containerimage.descriptor".digest' merge-metadata.json)
+          echo "index digest: $digest"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+      - name: Verify the index carries both architectures
+        run: |
+          docker buildx imagetools inspect --raw \
+            "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ steps.merge.outputs.digest }}" \
+            > index.json
+          jq -e '([.manifests[].platform.architecture?] | index("amd64")) != null
+                 and ([.manifests[].platform.architecture?] | index("arm64")) != null' \
+            index.json > /dev/null
+          echo "platforms: $(jq -r '[.manifests[].platform.architecture?] | join(", ")' index.json)"
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@v4
+        with:
+          cosign-release: v3.1.6
+
+      - name: Sign the image index (keyless)
+        run: |
+          cosign sign --yes \
+            "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ steps.merge.outputs.digest }}"
+
+      - name: Verify the signature
+        run: |
+          cosign verify \
+            "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ steps.merge.outputs.digest }}" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity-regexp "^https://github\.com/${GITHUB_REPOSITORY}/\.github/workflows/nilchela-enhanced-container-build-publish\.yaml@refs/tags/"

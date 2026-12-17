@@ -12,11 +12,19 @@
 #      appends the same nilchela layer as docker/basic/Dockerfile:
 #          docker build --build-arg BIN=zc-bin:<arch> -f docker/enhanced/Dockerfile .
 #
+# CI (nilchela-enhanced-container-build-publish.yaml) runs the same two builds per
+# architecture on a native runner, but carries the binaries stage between them
+# as a named build context — `--build-context bin=oci-layout://<dir>` with
+# `--build-arg BIN=bin` — so the stage needs neither a registry push nor a
+# local image tag.
+#
 # Nothing here compiles: the binaries come from the BIN stage image, so a
 # runtime-only change (apt package, mise version) rebuilds no Rust.
 # =============================================================================
 
 # The upstream `binaries` stage image — built first, passed in per architecture.
+# Local builds pass an image tag; CI passes a buildx named context name (see
+# the header).
 ARG BIN=zc-bin:local
 
 # Runtime base: debian:trixie-slim, digest-pinned (S0.5 memo §8.2 — the OCI
