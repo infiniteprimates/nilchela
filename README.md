@@ -10,9 +10,9 @@
 
 [![Artifact Hub](https://img.shields.io/endpoint?url=https://artifacthub.io/badge/repository/nilchela)](https://artifacthub.io/packages/search?repo=nilchela) [![Artifact Hub](https://img.shields.io/endpoint?url=https://artifacthub.io/badge/repository/nilchela-charts)](https://artifacthub.io/packages/search?repo=nilchela-charts)
 
-A thin, development-enabled image for [ZeroClaw](https://github.com/zeroclaw-labs/zeroclaw) agents — the official base plus a clean pattern for provisioning language toolchains *at runtime* instead of baking them in, built on `build-essential` and the [`mise`](https://mise.jdx.dev) version manager.
+A thin, development-enabled image for [ZeroClaw](https://github.com/zeroclaw-labs/zeroclaw) agents — the official base plus a clean pattern for provisioning language toolchains *at runtime* instead of baking them in, built on `build-essential` and the [`mise`](https://mise.jdx.dev) version manager. It ships in two variants: **basic** (the official ZeroClaw base, untouched) and **enhanced** (ZeroClaw built from source on Debian trixie, with extra features) — see [Two variants](#two-variants-basic-and-enhanced).
 
-Built with ❤️ by [rawlink](https://github.com/rawlink) on the official [ZeroClaw](https://github.com/zeroclaw-labs/zeroclaw) base image (MIT OR Apache-2.0). nilchela is an independent community project and is not affiliated with or endorsed by ZeroClaw Labs.
+Built with ❤️ by [rawlink](https://github.com/rawlink) on [ZeroClaw](https://github.com/zeroclaw-labs/zeroclaw) (MIT OR Apache-2.0). nilchela is an independent community project and is not affiliated with or endorsed by ZeroClaw Labs.
 
 ---
 
@@ -50,6 +50,33 @@ Because the toolchains live in a volume rather than the image, rebuilding the im
 **OS-level (apt):** `build-essential`, `pkg-config`, `ca-certificates`, `curl`, `jq`, `git-lfs`, `openssh-client`, `unzip`, `xz-utils` — layered on the base's `bash`/`git`/`curl`.
 
 **Runtime toolchains (via `mise`, configurable):** nothing is baked in. You pin the set you want in your `mise.toml` (Go, Node, Python, Rust with `rustfmt` + `clippy`, `uv`, the GitHub CLI, …) — add/remove tools there without touching the image.
+
+---
+
+## Two variants: basic and enhanced
+
+Both variants ship the same nilchela runtime layer (`mise` + the apt tool set, `USER 65534`, `/zeroclaw-data`, the `mise exec` entrypoint). They differ in which ZeroClaw they run:
+
+| | `nilchela` (basic) | `nilchela-enhanced` |
+|---|---|---|
+| Registry | `ghcr.io/infiniteprimates/nilchela` | `ghcr.io/infiniteprimates/nilchela-enhanced` |
+| ZeroClaw from | the official `ghcr.io/zeroclaw-labs/zeroclaw:v0.9.1-debian` base image | **source**, built in this repo at the upstream commit pinned in [`docker/enhanced/pin.json`](docker/enhanced/pin.json) |
+| Feature set | upstream's official `dist` set | `dist` **+ 3**: `sandbox-landlock`, `observability-otel`, `webauthn` |
+| Runtime OS | Debian bookworm (upstream's base) | Debian **trixie** |
+| Build | one `docker build` | two steps: upstream's tree + [`enhanced.patch`](docker/enhanced/enhanced.patch) → binaries, then [`docker/enhanced/Dockerfile`](docker/enhanced/Dockerfile) |
+
+**Choose `enhanced`** when you want what the official image does not carry:
+
+- **`sandbox-landlock`** — the primary driver: the only sandbox usable in-container. The official image does not carry the feature at all.
+- **`observability-otel`** — metrics and traces export to an OpenTelemetry collector.
+- **`webauthn`** — hardware-token second factor for dashboard sign-in.
+- Debian trixie as the runtime userland — and the smaller CVE delta that comes with it (measurements in the S0 memo, see [`PROVENANCE.md`](docker/enhanced/PROVENANCE.md)).
+
+**Choose `basic`** when you want to follow the official published image exactly: the same binary upstream publishes, no from-source compile, and the base is bumped with a single `ARG ZEROCLAW_VERSION`.
+
+**Drop-in at the contract level — not identical.** Both variants present the same runtime contract: entrypoint `mise exec -- /usr/local/bin/zeroclaw` with CMD `daemon`, port `42617`, `/zeroclaw-data`, uid/gid `65534:65534`, and the same `zeroclaw status --format=exit-code` healthcheck. What differs is the userland (trixie vs bookworm) and the compiled feature set (a strict superset of `dist`).
+
+Build instructions, the pin/rebase flow, and publishing for the enhanced variant: [`docs/docker.md` → The enhanced image](docs/docker.md#the-enhanced-image-nilchela-enhanced).
 
 ---
 
@@ -112,9 +139,11 @@ Start from [`mise.toml.example`](mise.toml.example), and read [`docs/docker.md` 
 
 ## Publishing
 
-Two artifacts ship from this repo, and they release on different triggers.
+Two images and a chart ship from this repo, and they release on different triggers.
 
-**The image** goes to **GitHub Container Registry** (`ghcr.io/infiniteprimates/nilchela`) **on `v*` git tags only**, multi-arch, as `<semver>` / `<major>.<minor>` / `sha-<commit>`. No `latest`. Pull requests build but never push. Push a `v*` tag to publish; pushing to `main` publishes no image.
+**The basic image** goes to **GitHub Container Registry** (`ghcr.io/infiniteprimates/nilchela`) **on `v*` git tags only**, multi-arch, as `<semver>` / `<major>.<minor>` / `sha-<commit>`. No `latest`. Pull requests build but never push. Push a `v*` tag to publish; pushing to `main` publishes no image.
+
+**The enhanced image** (`ghcr.io/infiniteprimates/nilchela-enhanced`) releases on the same `v*` git-tag flow and the same tag set — the upstream ZeroClaw version is recorded in its OCI labels, not in the tag. See [`docs/docker.md` → Publish the enhanced image](docs/docker.md#publish-the-enhanced-image).
 
 **The chart** goes to the same registry as an OCI artifact (`ghcr.io/infiniteprimates/charts/nilchela`) **on every push to `main`**, by [`.github/workflows/nilchela-chart-publish.yaml`](.github/workflows/nilchela-chart-publish.yaml). The event is not the trigger — the version is: the workflow reads `version:` from `charts/nilchela/Chart.yaml`, probes the registry, and publishes only if that version is absent. So a chart release is a version bump, a merge that does not bump it is a no-op, and a published version is immutable. Each publish creates the annotated tag `chart-v<version>` on the merge commit it came from.
 
@@ -137,7 +166,7 @@ nilchela is dual-licensed under **MIT OR Apache-2.0** — use either, at your op
 - [`LICENSE-MIT`](LICENSE-MIT)
 - [`LICENSE-APACHE`](LICENSE-APACHE)
 
-This project layers on the [ZeroClaw](https://github.com/zeroclaw-labs/zeroclaw) base image (MIT OR Apache-2.0) and [mise](https://github.com/jdx/mise) (MIT). Published images **redistribute** ZeroClaw, so [`NOTICE`](NOTICE) reproduces the upstream notice in full and lists every third-party component. The logo file (`docs/assets/nilchela-logo.svg`) carries that same license; the nilchela name and logo **as brand identifiers** are governed separately — see [`TRADEMARK.md`](TRADEMARK.md).
+This project layers on the [ZeroClaw](https://github.com/zeroclaw-labs/zeroclaw) base image (MIT OR Apache-2.0) — and builds ZeroClaw from source for the enhanced variant — plus [mise](https://github.com/jdx/mise) (MIT). Published images **redistribute** ZeroClaw, so [`NOTICE`](NOTICE) reproduces the upstream notice in full and lists every third-party component. The logo file (`docs/assets/nilchela-logo.svg`) carries that same license; the nilchela name and logo **as brand identifiers** are governed separately — see [`TRADEMARK.md`](TRADEMARK.md).
 
 One file is not under that license: [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) is adapted from the Contributor Covenant and remains under CC BY-SA 4.0.
 

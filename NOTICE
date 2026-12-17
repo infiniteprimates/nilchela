@@ -60,8 +60,8 @@ from the reference implementation.
 nilchela
 Copyright 2026 Kenneth Rawlings
 
-Built with ❤️ by [rawlink](https://github.com/rawlink) on the official
-ZeroClaw base image (MIT OR Apache-2.0).
+Built with ❤️ by [rawlink](https://github.com/rawlink) on ZeroClaw (MIT OR
+Apache-2.0).
 
 nilchela is licensed under MIT OR Apache-2.0 -- see LICENSE-MIT and
 LICENSE-APACHE. You may use either license.
@@ -84,23 +84,41 @@ sponsored by, or endorsed by ZeroClaw Labs. The ZeroClaw name appears here, and
 in our documentation, only to identify the software nilchela is built on. No
 trademark rights are granted by us; see TRADEMARK.md.
 
-Redistribution of the ZeroClaw base image
-=========================================
+Redistribution of ZeroClaw
+==========================
 
-Published nilchela images are built FROM:
+Published nilchela images redistribute ZeroClaw (MIT OR Apache-2.0), which is
+why the ZeroClaw notice above is reproduced in full rather than merely linked.
+The two image variants obtain ZeroClaw differently.
+
+nilchela (basic) is built FROM the official `debian` variant image:
 
   ghcr.io/zeroclaw-labs/zeroclaw:v0.9.1-debian
 
-that is, the `debian` variant of https://github.com/zeroclaw-labs/zeroclaw at
-tag v0.9.1. The tag is parameterised by ARG ZEROCLAW_VERSION in the Dockerfile.
-That image is redistributed as part of nilchela, which is why the ZeroClaw
-notice above is reproduced in full rather than merely linked.
+that is, https://github.com/zeroclaw-labs/zeroclaw at tag v0.9.1. The tag is
+parameterised by ARG ZEROCLAW_VERSION in docker/basic/Dockerfile.
+
+nilchela-enhanced builds ZeroClaw from source: upstream's own Dockerfile.debian,
+taken from the upstream source tree at the commit pinned in
+docker/enhanced/pin.json (tag v0.9.1), with docker/enhanced/enhanced.patch
+applied. That change is confined to Dockerfile.debian -- three additional Cargo
+features (sandbox-landlock, observability-otel, webauthn) and an appended
+binaries stage that stages the build output; no upstream source file is
+modified. The resulting binaries are redistributed in the image.
+
+Both images carry this NOTICE and the upstream license files at
+/usr/share/doc/nilchela/.
+
+ZeroClaw Labs' own trademark policy (TRADEMARK.md in the upstream repository)
+governs the ZeroClaw name and marks. nilchela is not affiliated with ZeroClaw
+Labs and uses no ZeroClaw mark in its own naming.
 
 Third-party components
 ======================
 
   * ZeroClaw -- https://github.com/zeroclaw-labs/zeroclaw -- MIT OR Apache-2.0
-    The base image this project layers on and redistributes.
+    Redistributed in both variants: as the base image in nilchela, and built
+    from source in nilchela-enhanced.
 
   * mise -- https://github.com/jdx/mise -- MIT
     Installed into the image at build time.

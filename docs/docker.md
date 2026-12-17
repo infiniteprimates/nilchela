@@ -1,12 +1,13 @@
 # The Docker image
 
-Everything about building, locally testing, and publishing the nilchela image. The
+Everything about building, locally testing, and publishing the nilchela images
+(basic and enhanced). The
 [main README](../README.md) covers what nilchela is and how to run it; this is
 the image-side detail.
 
 ---
 
-## Build the image
+## Build the basic image
 
 ```bash
 docker build \
@@ -29,6 +30,86 @@ docker build \
 Prerequisites: Docker with BuildKit (default in Docker 23+ and recent Docker
 Desktop), and network access to `ghcr.io` to pull the ZeroClaw base.
 
+The enhanced variant is not built this way — see
+[The enhanced image](#the-enhanced-image-nilchela-enhanced).
+
+---
+
+## The enhanced image (`nilchela-enhanced`)
+
+The second variant: ZeroClaw **built from source** at a pinned upstream commit,
+on **Debian trixie**, with three extra Cargo features — `sandbox-landlock`
+(the primary driver), `observability-otel` and `webauthn`. The README's
+[Two variants](../README.md#two-variants-basic-and-enhanced) table covers which
+variant to pick; this is how the enhanced one is built.
+
+It is **not** `FROM` the official ZeroClaw image. It builds upstream's own
+`Dockerfile.debian` from the upstream source tree at the pin, with
+[`enhanced.patch`](../docker/enhanced/enhanced.patch) applied, then assembles
+the nilchela runtime on trixie in
+[`docker/enhanced/Dockerfile`](../docker/enhanced/Dockerfile) — the same
+`mise` + apt layer as the basic image. The why is in
+[`PROVENANCE.md`](../docker/enhanced/PROVENANCE.md); the values live only in
+[`pin.json`](../docker/enhanced/pin.json).
+
+### The pin
+
+`pin.json` is the one machine-readable place for the upstream repo, version tag
+and commit sha. No copy of `Dockerfile.debian` lives in this repo — the build
+checks out the upstream source tree at the pinned commit and the file arrives
+with it. The commit sha is the pin: a moved tag, or a patch that no longer
+applies, fails the check loudly.
+
+```bash
+# verify: the tag resolves to the pinned commit, and enhanced.patch applies
+python3 docker/enhanced/rebase.py --check
+
+# bump: move the pin to a new upstream tag (prints the upstream diff;
+# leaves pin.json untouched if the patch conflicts)
+python3 docker/enhanced/rebase.py v0.10.0
+```
+
+`--check` is also what the `Enhanced Pin` PR check runs.
+
+### Build the enhanced image
+
+Two steps — upstream's source tree plus the patch, built to its `binaries`
+stage; then the nilchela runtime from that stage image:
+
+```bash
+# 1. upstream tree at the pin, patched, built to the `binaries` stage
+git init zc && cd zc
+git remote add origin https://github.com/zeroclaw-labs/zeroclaw
+git fetch --depth 1 origin <pin commit>    # the commit in docker/enhanced/pin.json
+git checkout FETCH_HEAD
+git apply ../docker/enhanced/enhanced.patch
+docker build --target binaries -t zc-bin:amd64 -f Dockerfile.debian .
+cd ..
+
+# 2. the nilchela runtime, from the binaries stage image
+docker build \
+  --build-arg BIN=zc-bin:amd64 \
+  -f docker/enhanced/Dockerfile \
+  -t nilchela-enhanced:dev \
+  .
+```
+
+Step 1 is the Rust compile (tens of minutes). Step 2 is the apt + `mise`
+layer (about a minute) and compiles nothing — a runtime-only change reruns
+step 2 alone.
+
+> If `apt-get` in step 2 fails with `Temporary failure resolving …`, the build
+> container has no working DNS or egress on your host (not a Dockerfile
+> problem) — retry step 2 with `--network=host` to use the host network
+> directly.
+
+### Publish the enhanced image
+
+`ghcr.io/infiniteprimates/nilchela-enhanced` releases on the same repo `v*`
+git-tag flow and the same tag set as the basic image — `<semver>`,
+`<major>.<minor>`, `sha-<commit>`, no `latest`, multi-arch. The upstream
+ZeroClaw version is not in the tag: it is recorded in the image's OCI labels.
+
 ---
 
 ## Emulate the pod locally
@@ -37,6 +118,9 @@ The pod model has three volumes (`/tools`, `/cache`, `/config`) and a non-root
 user. Emulating it locally catches the permission model before it reaches a
 cluster — which is worth doing, because the ownership split is the part that
 fails quietly.
+
+The commands below use `nilchela:dev`; substitute `nilchela-enhanced:dev` for
+the enhanced variant — the pod model is identical.
 
 Start from the pinned example and fill in real versions:
 
@@ -196,7 +280,7 @@ balloon with disposable registries.
 
 ## Publishing
 
-The image is published to **GitHub Container Registry**
+The **basic** image is published to **GitHub Container Registry**
 (`ghcr.io/infiniteprimates/nilchela`) by
 [`.github/workflows/nilchela-container-build-publish.yaml`](../.github/workflows/nilchela-container-build-publish.yaml),
 which runs **on `v*` git tags only**:
@@ -215,6 +299,9 @@ which runs **on `v*` git tags only**:
   which is the check to mark required in branch protection.
 
 To publish: push a `v*` tag. Pushing to `main` does not publish an image.
+
+The **enhanced** image (`ghcr.io/infiniteprimates/nilchela-enhanced`) follows
+the same tag flow — see [Publish the enhanced image](#publish-the-enhanced-image).
 
 > For a *different* registry (self-hosted Harbor, Docker Hub, etc.), swap the
 > `registry`/`username`/`password` in the login step and add its credentials as
