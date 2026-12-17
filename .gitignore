@@ -16,6 +16,9 @@ mise.local.toml
 .env
 .env.*
 
+# Local enhanced-build artefacts (docker/enhanced/build_local.py --oci-dir).
+.cache/
+
 # uv puts the harness venv inside the tree (charts/nilchela/tests/.venv). No
 # leading slash, so the pattern matches at any depth.
 .venv/

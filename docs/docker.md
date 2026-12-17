@@ -73,17 +73,24 @@ python3 docker/enhanced/rebase.py v0.10.0
 
 ### Build the enhanced image
 
-[`docker/enhanced/build-local.sh`](../docker/enhanced/build-local.sh) runs the
+[`docker/enhanced/build_local.py`](../docker/enhanced/build_local.py) runs the
 whole recipe below and asserts the result: `zeroclaw --version` must name the
 pinned commit. It never pushes — the resulting image is a local dev tag.
+Requires Docker with Buildx, git and Python 3 (stdlib only).
 
 ```bash
-docker/enhanced/build-local.sh                 # full build (compiles Rust, slow)
-docker/enhanced/build-local.sh --runtime-only  # reuse zc-bin:local; runtime layer only
+python3 docker/enhanced/build_local.py                 # full build (compiles Rust, slow)
+python3 docker/enhanced/build_local.py --runtime-only  # reuse .cache/zc-bin-oci; runtime layer only
 ```
 
+`--tag`, `--oci-dir` and `--platform` override the image ref, the binaries
+layout directory and the build platform.
+
 The two steps it runs — upstream's source tree plus the patch, built to its
-`binaries` stage; then the nilchela runtime from that stage image:
+`binaries` stage into a local OCI layout; then the nilchela runtime from that
+layout. Passing the stage as an OCI layout named build context is the same
+handoff the build workflow uses (`--build-context bin=oci-layout://…`,
+`--build-arg BIN=bin`):
 
 ```bash
 # 1. upstream tree at the pin, patched, built to the `binaries` stage
@@ -92,14 +99,17 @@ git remote add origin https://github.com/zeroclaw-labs/zeroclaw
 git fetch --depth 1 origin <pin commit>    # the commit in docker/enhanced/pin.json
 git checkout FETCH_HEAD
 git apply ../docker/enhanced/enhanced.patch
-docker build --target binaries \
+docker buildx build --target binaries \
   --build-arg ZEROCLAW_BUILD_ID="$(git rev-parse HEAD)" \
-  -t zc-bin:amd64 -f Dockerfile.debian .
+  --output type=oci,dest=../zc-bin-oci,tar=false \
+  -f Dockerfile.debian .
 cd ..
 
-# 2. the nilchela runtime, from the binaries stage image
-docker build \
-  --build-arg BIN=zc-bin:amd64 \
+# 2. the nilchela runtime, from the binaries OCI layout
+docker buildx build \
+  --build-context bin=oci-layout://zc-bin-oci \
+  --build-arg BIN=bin \
+  --load \
   -f docker/enhanced/Dockerfile \
   -t nilchela-enhanced:dev \
   .
