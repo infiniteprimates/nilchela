@@ -111,7 +111,7 @@ git-tag flow and the same tag set as the basic image — `<semver>`,
 ZeroClaw version is not in the tag: it is recorded in the image's OCI labels.
 
 The workflow is
-[`.github/workflows/nilchela-enhanced-build-publish.yaml`](../.github/workflows/nilchela-enhanced-build-publish.yaml):
+[`.github/workflows/nilchela-enhanced-container-build-publish.yaml`](../.github/workflows/nilchela-enhanced-container-build-publish.yaml):
 
 - **Native per-architecture builds** — `linux/amd64` on `ubuntu-26.04` and
   `linux/arm64` on `ubuntu-26.04-arm`; never one buildx invocation for both
@@ -134,7 +134,7 @@ Verify the signature:
 ```bash
 cosign verify ghcr.io/infiniteprimates/nilchela-enhanced:<version> \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  --certificate-identity-regexp '^https://github\.com/infiniteprimates/nilchela/\.github/workflows/nilchela-enhanced-build-publish\.yaml@refs/tags/'
+  --certificate-identity-regexp '^https://github\.com/infiniteprimates/nilchela/\.github/workflows/nilchela-enhanced-container-build-publish\.yaml@refs/tags/'
 ```
 
 ---

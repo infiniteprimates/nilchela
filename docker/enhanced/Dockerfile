@@ -12,7 +12,7 @@
 #      appends the same nilchela layer as docker/basic/Dockerfile:
 #          docker build --build-arg BIN=zc-bin:<arch> -f docker/enhanced/Dockerfile .
 #
-# CI (nilchela-enhanced-build-publish.yaml) runs the same two builds per
+# CI (nilchela-enhanced-container-build-publish.yaml) runs the same two builds per
 # architecture on a native runner, but carries the binaries stage between them
 # as a named build context — `--build-context bin=oci-layout://<dir>` with
 # `--build-arg BIN=bin` — so the stage needs neither a registry push nor a
