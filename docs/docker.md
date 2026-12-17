@@ -73,8 +73,17 @@ python3 docker/enhanced/rebase.py v0.10.0
 
 ### Build the enhanced image
 
-Two steps — upstream's source tree plus the patch, built to its `binaries`
-stage; then the nilchela runtime from that stage image:
+[`docker/enhanced/build-local.sh`](../docker/enhanced/build-local.sh) runs the
+whole recipe below and asserts the result: `zeroclaw --version` must name the
+pinned commit. It never pushes — the resulting image is a local dev tag.
+
+```bash
+docker/enhanced/build-local.sh                 # full build (compiles Rust, slow)
+docker/enhanced/build-local.sh --runtime-only  # reuse zc-bin:local; runtime layer only
+```
+
+The two steps it runs — upstream's source tree plus the patch, built to its
+`binaries` stage; then the nilchela runtime from that stage image:
 
 ```bash
 # 1. upstream tree at the pin, patched, built to the `binaries` stage
@@ -83,7 +92,9 @@ git remote add origin https://github.com/zeroclaw-labs/zeroclaw
 git fetch --depth 1 origin <pin commit>    # the commit in docker/enhanced/pin.json
 git checkout FETCH_HEAD
 git apply ../docker/enhanced/enhanced.patch
-docker build --target binaries -t zc-bin:amd64 -f Dockerfile.debian .
+docker build --target binaries \
+  --build-arg ZEROCLAW_BUILD_ID="$(git rev-parse HEAD)" \
+  -t zc-bin:amd64 -f Dockerfile.debian .
 cd ..
 
 # 2. the nilchela runtime, from the binaries stage image
@@ -94,7 +105,9 @@ docker build \
   .
 ```
 
-Step 1 is the Rust compile (tens of minutes). Step 2 is the apt + `mise`
+`ZEROCLAW_BUILD_ID` is what makes `zeroclaw --version` name the pinned commit
+instead of `(unknown)`; the build workflow passes the same value and asserts
+it. Step 1 is the Rust compile (tens of minutes). Step 2 is the apt + `mise`
 layer (about a minute) and compiles nothing — a runtime-only change reruns
 step 2 alone.
 
