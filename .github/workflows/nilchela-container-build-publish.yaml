@@ -5,8 +5,11 @@
 # package settings to publish it. The workflow runs with the default
 # GITHUB_TOKEN, which has `packages: write` via the `permissions` block below.
 #
-# Multi-arch: builds native amd64 + arm64 in parallel via buildx (both your
-# x86 cluster and any arm64 host pull the correct manifest).
+# Multi-arch: builds amd64 natively and arm64 under QEMU emulation, both from
+# the one ubuntu-26.04 runner via buildx (both your x86 cluster and any arm64
+# host pull the correct manifest). Emulation is cheap here because this image
+# compiles nothing; the enhanced image, which compiles Rust, uses native
+# runners per architecture (nilchela-enhanced-build-publish.yaml).
 name: Nilchela Container Build and Publish
 
 on:
