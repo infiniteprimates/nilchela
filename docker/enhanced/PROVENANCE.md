@@ -35,6 +35,25 @@ reading them:
 4. Assert the checked-out commit equals the pin.
 5. Apply `enhanced.patch` to `Dockerfile.debian`, then build.
 
+## The runtime stage is ours
+
+`enhanced.patch` appends a `binaries` stage to upstream's Dockerfile: it
+stages the build outputs — `zeroclaw`, `zerocode`, `web/dist`, `zeroclaw-data`
+— under `/out`, without recompiling. Upstream's `runtime` stage is not built.
+
+The build is two steps:
+
+1. upstream's tree at the pin, patch applied, target `binaries`, per
+   architecture: `docker build --target binaries -t zc-bin:<arch> .`
+2. this repo's `docker/enhanced/Dockerfile`, with the `binaries` stage image
+   passed in: `docker build --build-arg BIN=zc-bin:<arch> -f
+   docker/enhanced/Dockerfile .` — it starts from `ZEROCLAW_BASE_RUNTIME`
+   (Debian trixie slim, digest-pinned in that Dockerfile's ARG default) and
+   adds the nilchela layer: apt tooling, mise, the `mise exec` entrypoint.
+
+A runtime-only change (apt package, mise version) re-runs only step 2 — no
+Rust is rebuilt.
+
 ## Cargo features
 
 Over upstream's official feature set the image adds three:

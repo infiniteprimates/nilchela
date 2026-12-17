@@ -1,0 +1,123 @@
+# syntax=docker/dockerfile:1.7-labs
+
+# =============================================================================
+# nilchela-enhanced — the full ZeroClaw dev image
+#
+# Built in two steps:
+#
+#   1. upstream's pinned Dockerfile.debian (+ enhanced.patch — see PROVENANCE.md)
+#      is built to its `binaries` stage, per architecture:
+#          docker build --target binaries -t zc-bin:<arch> -f Dockerfile.debian .
+#   2. this file assembles the runtime from those artifacts on Debian trixie and
+#      appends the same nilchela layer as docker/basic/Dockerfile:
+#          docker build --build-arg BIN=zc-bin:<arch> -f docker/enhanced/Dockerfile .
+#
+# Nothing here compiles: the binaries come from the BIN stage image, so a
+# runtime-only change (apt package, mise version) rebuilds no Rust.
+# =============================================================================
+
+# The upstream `binaries` stage image — built first, passed in per architecture.
+ARG BIN=zc-bin:local
+
+# Runtime base: debian:trixie-slim, digest-pinned (S0.5 memo §8.2 — the OCI
+# index digest, so one pin covers amd64 and arm64). Declared before the first
+# FROM: only pre-FROM ARGs are visible to a FROM.
+ARG ZEROCLAW_BASE_RUNTIME=debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+
+FROM ${BIN} AS binaries
+
+FROM ${ZEROCLAW_BASE_RUNTIME} AS runtime
+
+# Re-declared inside the stage on purpose: an ARG set before FROM is not visible
+# to instructions after it, so the label below would expand to an empty string.
+ARG ZEROCLAW_BASE_RUNTIME
+
+# ---- Provenance labels ------------------------------------------------------
+LABEL org.opencontainers.image.title="nilchela-enhanced" \
+      org.opencontainers.image.description="Full ZeroClaw dev image: Debian trixie runtime with sandbox-landlock, mise-managed toolchains installed at runtime." \
+      org.opencontainers.image.source="https://github.com/infiniteprimates/nilchela" \
+      org.opencontainers.image.licenses="MIT OR Apache-2.0" \
+      org.opencontainers.image.base.name="${ZEROCLAW_BASE_RUNTIME}"
+
+# mise CLI version — pin to the current release (bump deliberately).
+ARG MISE_VERSION=v2026.9.3
+
+USER root
+
+# ---- License obligations travel with the artefact --------------------------
+# The image redistributes ZeroClaw binaries, so Apache-2.0 §4 conditions attach:
+# recipients must receive the license text and the retained NOTICE. Copied into
+# the image rather than left in the repo, so the obligation survives being
+# pulled by someone who never sees this repository.
+COPY LICENSE-MIT LICENSE-APACHE NOTICE /usr/share/doc/nilchela/
+
+# ---- Runtime packages ------------------------------------------------------
+# Upstream's runtime set (bash, ca-certificates, curl, git) plus the nilchela
+# dev toolset from docker/basic/Dockerfile.
+# Deliberately NOT installed:
+#   * vim-tiny — upstream's Dockerfile lists it, but the published -debian
+#     image does not carry it either, so omitting it is parity;
+#   * libssl-dev — portability-lean default (same call as the basic image);
+#   * dev toolchains — mise installs those at runtime.
+# The ca-certificates assertion is upstream's: fail the build if the runtime's
+# ca-certificates is older than the fix level.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        bash \
+        ca-certificates \
+        curl \
+        git \
+        build-essential \
+        pkg-config \
+        jq \
+        git-lfs \
+        openssh-client \
+        unzip \
+        xz-utils \
+    && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' ca-certificates)" ge '20250419~deb12u2' \
+    && git lfs install --system \
+    && rm -rf /var/lib/apt/lists/*
+
+# ---- Artifacts from the upstream build -------------------------------------
+COPY --from=binaries /out/zeroclaw /usr/local/bin/zeroclaw
+COPY --from=binaries /out/zerocode /usr/local/bin/zerocode
+# The dashboard is installed outside /zeroclaw-data (upstream layout, #6400) so
+# a bind mount on /zeroclaw-data cannot shadow it.
+COPY --from=binaries /out/web /usr/share/zeroclawlabs/web/dist
+# /out/zeroclaw-data carries the builder's default config and 65534 ownership
+# (cp -a in the binaries stage) — no chown needed here.
+COPY --from=binaries /out/zeroclaw-data /zeroclaw-data
+
+# ---- mise CLI only (toolchains are installed at runtime, not here) --------
+RUN curl -fsSL https://mise.run -o /tmp/install-mise.sh \
+    && MISE_INSTALL_PATH=/usr/local/bin/mise MISE_VERSION="${MISE_VERSION}" sh /tmp/install-mise.sh \
+    && rm /tmp/install-mise.sh
+
+# ---- Environment -----------------------------------------------------------
+# Upstream's runtime environment, unchanged.
+ENV LANG=C.UTF-8 \
+    ZEROCLAW_DATA_DIR=/zeroclaw-data/data \
+    HOME=/zeroclaw-data \
+    ZEROCLAW_GATEWAY_PORT=42617
+
+# ---- MISE SELF-CONFIG ------------------------------------------------------
+# Same values as docker/basic/Dockerfile: ONLY mise's own bootstrap env goes
+# here — toolchain runtime env lives in mise.toml's [env], surfaced at runtime.
+ENV MISE_DATA_DIR=/tools \
+    MISE_GLOBAL_CONFIG_FILE=/config/mise.toml \
+    MISE_TRUSTED_CONFIG_PATHS=/config \
+    MISE_RUSTUP_HOME=/tools/rustup \
+    MISE_CACHE_DIR=/cache/mise
+
+WORKDIR /zeroclaw-data
+EXPOSE 42617
+HEALTHCHECK --interval=60s --timeout=10s --retries=3 --start-period=10s \
+    CMD ["zeroclaw", "status", "--format=exit-code"]
+
+# Same contract as the basic image: run the daemon under mise exec so it
+# inherits the toolchain env + mise.toml [env] vars:
+#   mise exec -- /usr/local/bin/zeroclaw daemon
+ENTRYPOINT ["mise", "exec", "--", "/usr/local/bin/zeroclaw"]
+CMD ["daemon"]
+
+# ---- Back to the image's non-root posture ----------------------------------
+USER 65534:65534
