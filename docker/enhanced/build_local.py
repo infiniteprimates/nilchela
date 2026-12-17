@@ -24,7 +24,11 @@ Usage:
   python3 docker/enhanced/build_local.py --oci-dir DIR    binaries OCI layout (default .cache/zc-bin-oci)
   python3 docker/enhanced/build_local.py --platform P     e.g. linux/arm64 (default: host)
 
-Requires: python3 (stdlib only), git, docker with buildx.
+Requires: python3 (stdlib only), git, docker with buildx, and a buildx
+builder that is not the `docker` driver — the docker driver cannot export
+OCI layouts or take an `oci-layout://` named build context. A
+docker-container builder (what CI's docker/setup-buildx-action creates):
+  docker buildx create --name nilchela --driver docker-container --use --bootstrap
 """
 import argparse
 import os
@@ -68,6 +72,36 @@ def capture(cmd, cwd=None):
 
 def is_oci_layout(path):
     return (path / "oci-layout").is_file() and (path / "index.json").is_file()
+
+
+def check_builder_driver():
+    """Fail early on a builder the OCI handoff cannot work on.
+
+    The `docker` driver (the Docker CE default when no builder has been
+    created) rejects `--output type=oci` and cannot host an
+    `oci-layout://` named build context. CI gets a docker-container
+    builder from docker/setup-buildx-action.
+    """
+    try:
+        info = capture(["docker", "buildx", "inspect"])
+    except BuildError as exc:
+        raise BuildError(
+            f"docker buildx is not usable ({exc}) — requires Docker with "
+            "buildx and a docker-container builder"
+        ) from None
+    for line in info.splitlines():
+        key, _, value = line.partition(":")
+        if key.strip() == "Driver" and value.strip() == "docker":
+            raise BuildError(
+                "the active buildx builder uses the docker driver, which "
+                "cannot export an OCI layout or take an oci-layout:// named "
+                "build context.\n"
+                "Create a container builder once:\n"
+                "  docker buildx create --name nilchela --driver "
+                "docker-container --use --bootstrap\n"
+                "(or select one for this run: "
+                "BUILDX_BUILDER=<name> python3 docker/enhanced/build_local.py)"
+            )
 
 
 def fetch_and_patch(pin, src):
@@ -184,6 +218,7 @@ def parse_args(argv):
 
 def main(argv):
     args = parse_args(argv)
+    check_builder_driver()
     pin = load_pin()
 
     print("==> Checking the pin and the patch", flush=True)

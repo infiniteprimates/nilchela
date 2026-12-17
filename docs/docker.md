@@ -76,7 +76,16 @@ python3 docker/enhanced/rebase.py v0.10.0
 [`docker/enhanced/build_local.py`](../docker/enhanced/build_local.py) runs the
 whole recipe below and asserts the result: `zeroclaw --version` must name the
 pinned commit. It never pushes — the resulting image is a local dev tag.
-Requires Docker with Buildx, git and Python 3 (stdlib only).
+Requires Docker with Buildx, git and Python 3 (stdlib only), and a Buildx
+builder that is not the `docker` driver — that driver cannot export OCI
+layouts or take an `oci-layout://` named build context. The default local
+builder is the `docker` driver; create a container builder once:
+
+```bash
+docker buildx create --name nilchela --driver docker-container --use --bootstrap
+```
+
+(or select one for a single run with `BUILDX_BUILDER=<name>`).
 
 ```bash
 python3 docker/enhanced/build_local.py                 # full build (compiles Rust, slow)
