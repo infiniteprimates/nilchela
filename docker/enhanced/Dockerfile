@@ -69,7 +69,16 @@ COPY LICENSE-MIT LICENSE-APACHE NOTICE /usr/share/doc/nilchela/
 #   * dev toolchains — mise installs those at runtime.
 # The ca-certificates assertion is upstream's: fail the build if the runtime's
 # ca-certificates is older than the fix level.
-RUN apt-get update && apt-get install -y --no-install-recommends \
+#
+# `apt-get upgrade` before the install is not optional: the base is a
+# digest-pinned snapshot, and the Trivy gate fails every fixable HIGH/CRITICAL
+# finding (S3.2). v0.1.4's first tag run failed the gate on three such fixes —
+# libzstd1 (CVE-2026-124851) and passwd/login.defs (CVE-2026-150246), fixed in
+# +deb13u1 — which `apt-get install` never pulled because the packages are
+# already present in the base image.
+RUN apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
+    && apt-get install -y --no-install-recommends \
         bash \
         ca-certificates \
         curl \
