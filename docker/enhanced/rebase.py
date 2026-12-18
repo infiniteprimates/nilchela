@@ -25,6 +25,7 @@ Requires git and Python 3 (stdlib only).
 import difflib
 import json
 import os
+import socket
 import subprocess
 import sys
 import tempfile
@@ -86,11 +87,24 @@ def resolve_tag(git_url, tag):
 def fetch_upstream(raw_base, commit):
     """Dockerfile.debian at <commit> — one file addressed by sha."""
     url = f"{raw_base}/{commit}/{UPSTREAM_FILE}"
+    # urllib has no Happy Eyeballs: it connects to addrinfo results in order,
+    # so a host that publishes AAAA records but has no working IPv6 route
+    # stalls the first connect until the timeout (curl, which git uses, falls
+    # back to IPv4 in ~200ms). Sort IPv4 first so the fetch succeeds there.
+    original_getaddrinfo = socket.getaddrinfo
+
+    def ipv4_first(*args, **kwargs):
+        return sorted(original_getaddrinfo(*args, **kwargs),
+                      key=lambda info: info[0] == socket.AF_INET6)
+
+    socket.getaddrinfo = ipv4_first
     try:
         with urllib.request.urlopen(url, timeout=60) as resp:
             return resp.read()
     except Exception as exc:  # urllib raises several unrelated types
         raise RebaseError(f"failed to fetch {url}: {exc}")
+    finally:
+        socket.getaddrinfo = original_getaddrinfo
 
 
 def unified_diff(old, new):
