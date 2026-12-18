@@ -142,6 +142,33 @@ git-tag flow and the same tag set as the basic image — `<semver>`,
 `<major>.<minor>`, `sha-<commit>`, no `latest`, multi-arch. The upstream
 ZeroClaw version is not in the tag: it is recorded in the image's OCI labels.
 
+The workflow is
+[`.github/workflows/nilchela-enhanced-container-build-publish.yaml`](../.github/workflows/nilchela-enhanced-container-build-publish.yaml):
+
+- **Native per-architecture builds** — `linux/amd64` on `ubuntu-26.04` and
+  `linux/arm64` on `ubuntu-26.04-arm`; never one buildx invocation for both
+  (it runs the arm64 `rustc` under QEMU, which OOMs at 16 GiB). Each leg
+  verifies the pin (`rebase.py --check`), checks out the pinned upstream tree,
+  applies `enhanced.patch`, and pushes its image **by digest only** — nothing
+  is tagged if a leg fails.
+- **Trivy gate** — a leg fails on any *fixable* CRITICAL or HIGH
+  (`--ignore-unfixed`): an unfixable base CVE must not block every build.
+- **Merge** — `docker buildx imagetools create` combines the two per-arch
+  digests into one index and applies the tag set above; its annotations are
+  what Artifact Hub reads.
+- **SBOM + provenance** — BuildKit attaches an SBOM and SLSA provenance
+  attestation to each per-arch image (`sbom: true`, `provenance: mode=max`).
+- **Signing** — the merge job signs the merged index keyless with cosign
+  (Sigstore Fulcio/Rekor) and then verifies its own signature.
+
+Verify the signature:
+
+```bash
+cosign verify ghcr.io/infiniteprimates/nilchela-enhanced:<version> \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity-regexp '^https://github\.com/infiniteprimates/nilchela/\.github/workflows/nilchela-enhanced-container-build-publish\.yaml@refs/tags/'
+```
+
 ---
 
 ## Emulate the pod locally
@@ -320,7 +347,9 @@ which runs **on `v*` git tags only**:
 - **Tags** — `<semver>` (for example `0.0.3` from git tag `v0.0.3`),
   `<major>.<minor>` (for example `0.0`), and `sha-<commit>`. There is no
   `latest`: a moving tag on an agent image invites silent upgrades.
-- **Multi-arch** — native `linux/amd64` + `linux/arm64` via buildx.
+- **Multi-arch** — `linux/amd64` native and `linux/arm64` under QEMU emulation,
+  both from the one runner (`docker/basic/Dockerfile` compiles nothing, so
+  emulation is cheap there).
 - **Auto-created** — GHCR creates the package on first push, and defaults it to
   **private**. Set its visibility to "public" in the GHCR package settings, or
   nobody outside the org can pull it.
