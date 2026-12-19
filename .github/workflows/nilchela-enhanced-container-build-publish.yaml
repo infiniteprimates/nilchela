@@ -300,6 +300,11 @@ jobs:
             io.artifacthub.package.readme-url=https://raw.githubusercontent.com/infiniteprimates/nilchela/main/README.md
             io.artifacthub.package.logo-url=https://raw.githubusercontent.com/infiniteprimates/nilchela/main/docs/assets/nilchela-logo.svg
             org.opencontainers.image.description=Full ZeroClaw dev image: Debian trixie runtime with sandbox-landlock, mise-managed toolchains installed at runtime.
+        env:
+          # The annotations output is level-prefixed (default 'manifest') and
+          # buildx imagetools create accepts the same level:key=value form, so
+          # emit index-level lines directly — this job only builds the index.
+          DOCKER_METADATA_ANNOTATIONS_LEVELS: index
 
       - name: Create the multi-arch index and apply the tags
         id: merge
@@ -322,7 +327,7 @@ jobs:
           done <<< "$TAGS"
           annotation_args=()
           while IFS= read -r annotation; do
-            [ -n "$annotation" ] && annotation_args+=(--annotation "index:$annotation")
+            [ -n "$annotation" ] && annotation_args+=(--annotation "$annotation")
           done <<< "$ANNOTATIONS"
           docker buildx imagetools create \
             --metadata-file merge-metadata.json \
