@@ -25,9 +25,21 @@ helm install nilchela charts/nilchela
 The chart is pushed to GHCR as an OCI artifact by
 [`.github/workflows/nilchela-chart-publish.yaml`](../../.github/workflows/nilchela-chart-publish.yaml)
 on every merge to `main` whose `Chart.yaml` version is not already in the
-registry, and a published version is immutable. GHCR creates the package
-**private** on first push — set its visibility to public in the package
-settings, or nobody outside the org can pull it.
+registry, and a published version is immutable. Each published version's OCI
+manifest digest is signed keyless with cosign (the same Fulcio/Rekor flow the
+images use) and verified in the same workflow run. Helm itself does not check
+that signature — verify it before installing:
+
+```bash
+cosign verify ghcr.io/infiniteprimates/charts/nilchela:<version> \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity-regexp '^https://github\.com/infiniteprimates/nilchela/\.github/workflows/nilchela-chart-publish\.yaml@refs/heads/main$'
+```
+
+An OCI client that checks cosign signatures — Flux's `OCIRepository` `verify`,
+for example — can enforce the same keyless identity before reconciling. GHCR
+creates the package **private** on first push — set its visibility to public in
+the package settings, or nobody outside the org can pull it.
 
 Run it with the release name `nilchela` and the resource names come out short:
 StatefulSet `nilchela`, PVCs `nilchela-tools` / `nilchela-cache` /
