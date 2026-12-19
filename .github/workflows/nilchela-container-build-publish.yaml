@@ -10,6 +10,20 @@
 # host pull the correct manifest). Emulation is cheap here because this image
 # compiles nothing; the enhanced image, which compiles Rust, uses native
 # runners per architecture (nilchela-enhanced-container-build-publish.yaml).
+#
+# Publish guarantees, same policy as the enhanced image (S1.7):
+#   - the build pushes by digest only — nothing is tagged yet;
+#   - a fixable-only Trivy gate (CRITICAL/HIGH, --ignore-unfixed) scans both
+#     architectures, with severity totals recorded in the run summary;
+#   - only a green gate applies the tag set (docker buildx imagetools create);
+#   - the tagged index is signed keyless with cosign and verified;
+#   - SBOM and SLSA provenance attestations ride on the index
+#     (sbom: true, provenance: mode=max).
+#
+# HUMAN-COMMITTED BY DESIGN. The GitHub App has no `workflows` permission, so
+# an agent cannot create or update this file. S2.1 moves this image onto the
+# native-runner matrix (per-arch digest, merged index) the enhanced workflow
+# uses.
 name: Nilchela Container Build and Publish
 
 on:
@@ -23,6 +37,7 @@ env:
 permissions:
   contents: read
   packages: write
+  id-token: write   # cosign keyless signing (GitHub OIDC)
 
 jobs:
   container-build:
@@ -44,7 +59,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Generate image tags & labels
+      - name: Generate image tags, labels & annotations
         id: meta
         uses: docker/metadata-action@v6
         with:
@@ -53,13 +68,17 @@ jobs:
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=sha
-          # Artifact Hub's own keys are annotations: that is the form it prefers,
-          # and on a multi-arch image the index is where it looks first. The
-          # org.opencontainers.image.* fields stay labels, because that is what
-          # this action generates and what docker inspect shows.
+          # Artifact Hub reads a multi-arch image's metadata from the INDEX
+          # annotations, and they take precedence over the per-arch image
+          # labels. The action's annotations output carries the
+          # org.opencontainers.image.* set — including the two fields Artifact
+          # Hub requires, created and description — plus the two Artifact Hub
+          # keys. The repository description is empty, so override it here as
+          # well as in the labels below.
           annotations: |
             io.artifacthub.package.readme-url=https://raw.githubusercontent.com/infiniteprimates/nilchela/main/README.md
             io.artifacthub.package.logo-url=https://raw.githubusercontent.com/infiniteprimates/nilchela/main/docs/assets/nilchela-logo.svg
+            org.opencontainers.image.description=A thin, opinionated ZeroClaw dev image that installs mise-managed toolchains at runtime instead of baking them into the image.
           # The action emits org.opencontainers.image.description as an empty
           # label while the repository has no description. Override it, or the
           # listing indexes with no description at all.
@@ -72,18 +91,106 @@ jobs:
           # platforms; a single-platform build would need 'index' dropped here.
           DOCKER_METADATA_ANNOTATIONS_LEVELS: manifest,index
 
-      - name: Build & push
+      - name: Build & push by digest (untagged until the gate passes)
+        id: build
         uses: docker/build-push-action@v7
         with:
           context: .
           file: ./docker/basic/Dockerfile
-          push: true
           platforms: linux/amd64,linux/arm64
-          tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           annotations: ${{ steps.meta.outputs.annotations }}
+          # push-by-digest with oci-mediatypes: the tag step below needs an OCI
+          # index to annotate (imagetools create refuses annotations on a Docker
+          # manifest list).
+          outputs: type=image,name=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }},push-by-digest=true,name-canonical=true,oci-mediatypes=true,push=true
+          sbom: true
+          provenance: mode=max
 
           # No build-args: ZEROCLAW_VERSION and MISE_VERSION default from the
           # Dockerfile ARG lines, the single source of truth. Bump there only.
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Install Trivy
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/aquasecurity/trivy/v0.77.0/contrib/install.sh \
+            | sudo sh -s -- -b /usr/local/bin v0.77.0
+
+      - name: Record the Trivy baseline, run the fixable-only gate
+        run: |
+          set -euo pipefail
+          REF="${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ steps.build.outputs.digest }}"
+          echo "### nilchela — basic" >> "$GITHUB_STEP_SUMMARY"
+          echo >> "$GITHUB_STEP_SUMMARY"
+          for platform in linux/amd64 linux/arm64; do
+            arch="${platform##*/}"
+            # Full scan (all severities) for the baseline record; the gate below
+            # runs Trivy's own policy rather than a re-implementation.
+            trivy image --no-progress --platform "$platform" \
+              --format json --output "trivy-${arch}.json" "$REF"
+            echo "- Trivy 0.77.0 (${platform}): $(jq -r '[.Results[]?.Vulnerabilities[]?.Severity] | group_by(.) | map("\(.[0])=\(length)") | join(" ")' "trivy-${arch}.json")" >> "$GITHUB_STEP_SUMMARY"
+
+            # The gate: fixable CRITICAL/HIGH only — an unfixable base CVE must
+            # not block every build.
+            trivy image --no-progress --platform "$platform" \
+              --ignore-unfixed --severity CRITICAL,HIGH --exit-code 1 "$REF"
+          done
+
+      - name: Apply the tag set (only after the gate passes)
+        id: tag
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+          ANNOTATIONS: ${{ steps.meta.outputs.annotations }}
+        run: |
+          set -euo pipefail
+          tag_args=()
+          while IFS= read -r tag; do
+            [ -n "$tag" ] && tag_args+=(-t "$tag")
+          done <<< "$TAGS"
+          annotation_args=()
+          # metadata-action's annotations output is level-prefixed (the step
+          # sets DOCKER_METADATA_ANNOTATIONS_LEVELS: manifest,index), and
+          # imagetools create takes the same level:key=value form — keep the
+          # index-level lines verbatim. Re-prefixing would yield
+          # index:manifest:key, which buildx accepts as a literal key.
+          while IFS= read -r annotation; do
+            case "$annotation" in
+              index:*) annotation_args+=(--annotation "$annotation") ;;
+            esac
+          done <<< "$ANNOTATIONS"
+          docker buildx imagetools create \
+            --metadata-file tag-metadata.json \
+            "${annotation_args[@]}" \
+            "${tag_args[@]}" \
+            "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ steps.build.outputs.digest }}"
+          digest=$(jq -r '."containerimage.digest" // ."containerimage.descriptor".digest' tag-metadata.json)
+          echo "index digest: $digest"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+      - name: Verify the index carries both architectures
+        run: |
+          docker buildx imagetools inspect --raw \
+            "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ steps.tag.outputs.digest }}" \
+            > index.json
+          jq -e '([.manifests[].platform.architecture?] | index("amd64")) != null
+                 and ([.manifests[].platform.architecture?] | index("arm64")) != null' \
+            index.json > /dev/null
+          echo "platforms: $(jq -r '[.manifests[].platform.architecture?] | join(", ")' index.json)"
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@v4.1.4
+        with:
+          cosign-release: v3.1.7
+
+      - name: Sign the image index (keyless)
+        run: |
+          cosign sign --yes \
+            "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ steps.tag.outputs.digest }}"
+
+      - name: Verify the signature
+        run: |
+          cosign verify \
+            "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ steps.tag.outputs.digest }}" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity-regexp "^https://github\.com/${GITHUB_REPOSITORY}/\.github/workflows/nilchela-container-build-publish\.yaml@refs/tags/"

@@ -350,16 +350,33 @@ which runs **on `v*` git tags only**:
 - **Multi-arch** — `linux/amd64` native and `linux/arm64` under QEMU emulation,
   both from the one runner (`docker/basic/Dockerfile` compiles nothing, so
   emulation is cheap there).
+- **Gated before tagged** — the build pushes by digest only; a fixable-only
+  Trivy gate (CRITICAL/HIGH, `--ignore-unfixed`) scans both architectures and
+  fails the run before any tag is applied. Severity totals are recorded in the
+  run summary on every build.
+- **SBOM + provenance** — BuildKit attaches an SBOM and SLSA provenance
+  attestation to the index (`sbom: true`, `provenance: mode=max`).
+- **Signing** — the tagged index is signed keyless with cosign (Sigstore
+  Fulcio/Rekor) and then verified.
 - **Auto-created** — GHCR creates the package on first push, and defaults it to
   **private**. Set its visibility to "public" in the GHCR package settings, or
   nobody outside the org can pull it.
 - **No registry secret needed** — the workflow's `permissions: packages: write`
-  grants what `GITHUB_TOKEN` requires.
+  grants what `GITHUB_TOKEN` requires; `id-token: write` supplies the OIDC
+  token cosign signs with.
 - **Pull requests build but do not push**
   ([`nilchela-container-pr.yaml`](../.github/workflows/nilchela-container-pr.yaml)),
   which is the check to mark required in branch protection.
 
 To publish: push a `v*` tag. Pushing to `main` does not publish an image.
+
+Verify the signature:
+
+```bash
+cosign verify ghcr.io/infiniteprimates/nilchela:<version> \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity-regexp '^https://github\.com/infiniteprimates/nilchela/\.github/workflows/nilchela-container-build-publish\.yaml@refs/tags/'
+```
 
 The **enhanced** image (`ghcr.io/infiniteprimates/nilchela-enhanced`) follows
 the same tag flow — see [Publish the enhanced image](#publish-the-enhanced-image).
