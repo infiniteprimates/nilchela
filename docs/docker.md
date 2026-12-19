@@ -154,8 +154,10 @@ The workflow is
 - **Trivy gate** — a leg fails on any *fixable* CRITICAL or HIGH
   (`--ignore-unfixed`): an unfixable base CVE must not block every build.
 - **Merge** — `docker buildx imagetools create` combines the two per-arch
-  digests into one index and applies the tag set above; its annotations are
-  what Artifact Hub reads.
+  digests into one index and applies the tag set above. The index carries the
+  OCI annotations Artifact Hub reads — the `org.opencontainers.image.*` set
+  (`created`, `description`, …) plus the readme-url and logo-url — because on
+  a multi-arch index those take precedence over the per-arch labels.
 - **SBOM + provenance** — BuildKit attaches an SBOM and SLSA provenance
   attestation to each per-arch image (`sbom: true`, `provenance: mode=max`).
 - **Signing** — the merge job signs the merged index keyless with cosign
