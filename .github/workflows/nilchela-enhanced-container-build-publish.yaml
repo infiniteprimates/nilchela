@@ -280,7 +280,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Generate image tags
+      - name: Generate image tags and annotations
         id: meta
         uses: docker/metadata-action@v6
         with:
@@ -289,11 +289,23 @@ jobs:
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=sha
+          # Artifact Hub reads a multi-arch image's metadata from the INDEX
+          # annotations, and they take precedence over the per-arch image
+          # labels. The action's annotations output carries the
+          # org.opencontainers.image.* set — including the two Artifact Hub
+          # requires, created and description — plus the two Artifact Hub
+          # keys. The repository description is empty, so override it here
+          # exactly as it is overridden on the build legs.
+          annotations: |
+            io.artifacthub.package.readme-url=https://raw.githubusercontent.com/infiniteprimates/nilchela/main/README.md
+            io.artifacthub.package.logo-url=https://raw.githubusercontent.com/infiniteprimates/nilchela/main/docs/assets/nilchela-logo.svg
+            org.opencontainers.image.description=Full ZeroClaw dev image: Debian trixie runtime with sandbox-landlock, mise-managed toolchains installed at runtime.
 
       - name: Create the multi-arch index and apply the tags
         id: merge
         env:
           TAGS: ${{ steps.meta.outputs.tags }}
+          ANNOTATIONS: ${{ steps.meta.outputs.annotations }}
         run: |
           set -euo pipefail
           sources=()
@@ -308,10 +320,13 @@ jobs:
           while IFS= read -r tag; do
             [ -n "$tag" ] && tag_args+=(-t "$tag")
           done <<< "$TAGS"
+          annotation_args=()
+          while IFS= read -r annotation; do
+            [ -n "$annotation" ] && annotation_args+=(--annotation "index:$annotation")
+          done <<< "$ANNOTATIONS"
           docker buildx imagetools create \
             --metadata-file merge-metadata.json \
-            --annotation "index:io.artifacthub.package.readme-url=https://raw.githubusercontent.com/infiniteprimates/nilchela/main/README.md" \
-            --annotation "index:io.artifacthub.package.logo-url=https://raw.githubusercontent.com/infiniteprimates/nilchela/main/docs/assets/nilchela-logo.svg" \
+            "${annotation_args[@]}" \
             "${tag_args[@]}" \
             "${sources[@]}"
           digest=$(jq -r '."containerimage.digest" // ."containerimage.descriptor".digest' merge-metadata.json)
