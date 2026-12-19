@@ -63,7 +63,9 @@ COPY LICENSE-MIT LICENSE-APACHE NOTICE /usr/share/doc/nilchela/
 # installing libssl-dev (OpenSSL headers) — portability-lean default.
 # unzip + xz-utils = needed by mise to extract toolchain archives at install.
 # jq + git-lfs + openssh-client = general dev/ops conveniences.
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
+    && apt-get install -y --no-install-recommends \
         ca-certificates \
         curl \
         build-essential \
