@@ -143,7 +143,7 @@ Start from [`mise.toml.example`](mise.toml.example), and read [`docs/docker.md` 
 
 Two images and a chart ship from this repo, and they release on different triggers.
 
-**The basic image** goes to **GitHub Container Registry** (`ghcr.io/infiniteprimates/nilchela`) **on `v*` git tags only**, multi-arch, as `<semver>` / `<major>.<minor>` / `sha-<commit>`. No `latest`. Pull requests build but never push. Push a `v*` tag to publish; pushing to `main` publishes no image.
+**The basic image** goes to **GitHub Container Registry** (`ghcr.io/infiniteprimates/nilchela`) **on `v*` git tags only**, multi-arch, as `<semver>` / `<major>.<minor>` / `sha-<commit>` / `latest`. `latest` is a moving pointer to the newest release — fine for a test instance or a "what's the latest?" lookup, never for a deployment that should not change under it (pin `<semver>` or a digest). Pull requests build but never push. Push a `v*` tag to publish; pushing to `main` publishes no image.
 
 **Both images** carry the same publish guarantees: a fixable-only Trivy gate (CRITICAL/HIGH, unfixed findings do not block) runs on the pushed digest before any tag is applied; the image carries an SBOM and SLSA provenance attestation; and the published index digest is signed keyless with cosign. Verify the basic image:
 

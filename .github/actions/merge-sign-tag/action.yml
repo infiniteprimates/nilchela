@@ -1,0 +1,130 @@
+# Create a multi-arch OCI index from the per-architecture digest files, apply
+# the tag set and the index annotations, verify every architecture is in the
+# index, sign the index keyless with cosign and verify that signature.
+#
+# Shared by both images' merge steps (basic and enhanced): the same sequence
+# and the same signature verification run for each, so they cannot drift.
+# The workflow needs the repository checked out (`actions/checkout`) before it
+# can call a local action.
+name: Merge, sign and tag
+description: >
+  Merge the per-architecture image digests into an OCI index, apply tags and
+  level-prefixed index annotations, check the architectures, cosign-sign the
+  index keyless and verify the signature.
+
+inputs:
+  image:
+    description: Registry image name without a tag (registry/repository)
+    required: true
+  digest-prefix:
+    description: Filename prefix of this image's per-arch digest files in digests-dir
+    required: true
+  digests-dir:
+    description: Directory holding the downloaded digest files
+    required: false
+    default: digests
+  tags:
+    description: Newline-separated tag list (metadata-action's tags output)
+    required: true
+  annotations:
+    description: >
+      Newline-separated, level-prefixed annotations for the index
+      (metadata-action's annotations output, with
+      DOCKER_METADATA_ANNOTATIONS_LEVELS set to index)
+    required: false
+    default: ""
+  arches:
+    description: Space-separated architectures the created index must carry
+    required: false
+    default: amd64 arm64
+
+outputs:
+  digest:
+    description: Digest of the created index
+    value: ${{ steps.create.outputs.digest }}
+
+runs:
+  using: composite
+  steps:
+    - name: Create the multi-arch index and apply the tags
+      id: create
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+        DIGESTS_DIR: ${{ inputs.digests-dir }}
+        DIGEST_PREFIX: ${{ inputs.digest-prefix }}
+        TAGS: ${{ inputs.tags }}
+        ANNOTATIONS: ${{ inputs.annotations }}
+      run: |
+        set -euo pipefail
+        shopt -s nullglob
+
+        sources=()
+        for f in "${DIGESTS_DIR}/${DIGEST_PREFIX}"*.txt; do
+          sources+=("${IMAGE}@$(tr -d '[:space:]' < "$f")")
+        done
+        if [ "${#sources[@]}" -ne 2 ]; then
+          echo "::error::expected 2 per-arch digests matching ${DIGEST_PREFIX}*.txt, found ${#sources[@]}"
+          exit 1
+        fi
+
+        tag_args=()
+        while IFS= read -r tag; do
+          [ -n "$tag" ] && tag_args+=(-t "$tag")
+        done <<< "$TAGS"
+
+        annotation_args=()
+        while IFS= read -r annotation; do
+          [ -n "$annotation" ] && annotation_args+=(--annotation "$annotation")
+        done <<< "$ANNOTATIONS"
+
+        docker buildx imagetools create \
+          --metadata-file merge-metadata.json \
+          "${annotation_args[@]}" \
+          "${tag_args[@]}" \
+          "${sources[@]}"
+
+        digest=$(jq -r '."containerimage.digest" // ."containerimage.descriptor".digest' merge-metadata.json)
+        echo "index digest: ${digest}"
+        echo "digest=${digest}" >> "$GITHUB_OUTPUT"
+
+    - name: Verify the index carries every architecture
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+        DIGEST: ${{ steps.create.outputs.digest }}
+        ARCHES: ${{ inputs.arches }}
+      run: |
+        set -euo pipefail
+        docker buildx imagetools inspect --raw "${IMAGE}@${DIGEST}" > index.json
+        for arch in ${ARCHES}; do
+          jq -e --arg arch "$arch" \
+            '[.manifests[].platform.architecture?] | index($arch) != null' \
+            index.json > /dev/null
+        done
+        echo "platforms: $(jq -r '[.manifests[].platform.architecture?] | join(", ")' index.json)"
+
+    - name: Install cosign
+      uses: sigstore/cosign-installer@v4.1.4
+      with:
+        cosign-release: v3.1.7
+
+    - name: Sign the image index (keyless)
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+        DIGEST: ${{ steps.create.outputs.digest }}
+      run: cosign sign --yes "${IMAGE}@${DIGEST}"
+
+    - name: Verify the signature
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+        DIGEST: ${{ steps.create.outputs.digest }}
+      run: |
+        set -euo pipefail
+        # The certificate identity is the calling workflow file, not this
+        # action: a composite action does not change the job's OIDC claims.
+        cosign verify "${IMAGE}@${DIGEST}" \
+          --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+          --certificate-identity-regexp "^https://github\.com/${GITHUB_REPOSITORY}/\.github/workflows/nilchela-container-build-publish\.yaml@refs/tags/"
