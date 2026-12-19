@@ -4,6 +4,10 @@
 # what decides whether anything happens, so a merge that does not touch the chart
 # costs one Helm metadata fetch, and the run list answers "did that merge publish
 # anything?" without anyone reasoning about glob patterns.
+#
+# A published version is signed keyless with cosign on its OCI manifest digest
+# and verified in the same run -- the same identity chain the images use. The
+# signature is checked with `cosign verify`; Helm itself never verifies it.
 name: Nilchela Chart Publish
 
 on:
@@ -46,6 +50,7 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       pushed: ${{ steps.publish.outputs.pushed }}
+      digest: ${{ steps.publish.outputs.digest }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -162,8 +167,19 @@ jobs:
           helm template nilchela "${tgz}" --namespace nilchela \
             --kube-version "${KUBERNETES_VERSION}" > /dev/null
 
-          helm push "${tgz}" "${CHART_REPO}"
+          # Capture everything `helm push` prints: the manifest digest is what
+          # cosign signs, and Helm writes it as a `Digest: sha256:...` line on
+          # the registry client's writer (stderr on some Helm versions, so both
+          # streams go through tee). Under pipefail a failed push fails the
+          # step here, before the digest is read.
+          helm push "${tgz}" "${CHART_REPO}" 2>&1 | tee "${RUNNER_TEMP}/push.txt"
+          digest="$(awk '/^Digest: /{print $2; exit}' "${RUNNER_TEMP}/push.txt")"
+          if [ -z "${digest}" ]; then
+            echo "::error::helm push did not print a manifest digest; the chart was pushed but cannot be signed"
+            exit 1
+          fi
           echo "pushed=true" >> "${GITHUB_OUTPUT}"
+          echo "digest=${digest}" >> "${GITHUB_OUTPUT}"
 
       - name: Summary
         if: always()
@@ -171,6 +187,7 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
           PUBLISHED: ${{ steps.probe.outputs.published }}
           PUSHED: ${{ steps.publish.outputs.pushed }}
+          DIGEST: ${{ steps.publish.outputs.digest }}
         run: |
           {
             echo "### nilchela chart"
@@ -180,7 +197,63 @@ jobs:
             echo "| chart version | \`${VERSION:-unknown}\` |"
             echo "| already published | \`${PUBLISHED:-unknown}\` |"
             echo "| pushed this run | \`${PUSHED:-no}\` |"
+            echo "| manifest digest | \`${DIGEST:-unknown}\` |"
           } >> "${GITHUB_STEP_SUMMARY}"
+
+  chart-sign:
+    name: Sign chart
+    needs: chart-publish
+    # Only the run that pushed a version signs it: an already-published version
+    # keeps whatever signature it was given when it was pushed, attached to the
+    # digest the tag points at -- and re-signing it on every merge would add a
+    # duplicate entry to the transparency log for no new guarantee.
+    #
+    # A separate job, so a failed signature can be retried with GitHub's
+    # "Re-run failed jobs": that re-runs this job alone, with chart-publish's
+    # outputs intact, while chart-tag (which needs chart-publish only) still
+    # records the tag instead of being lost to a Sigstore outage.
+    if: needs.chart-publish.outputs.pushed == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      packages: write
+      id-token: write   # cosign keyless signing (GitHub OIDC)
+    steps:
+      - name: Log in to GHCR
+        # cosign reads the Docker credential store, not Helm's -- the publish
+        # job's `helm registry login` writes Helm's own credential store and is
+        # invisible here. GITHUB_TOKEN is the same credential either way.
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@v4.1.4
+        with:
+          cosign-release: v3.1.7
+
+      - name: Sign the chart (keyless)
+        # By digest, never by tag: the signature covers the OCI manifest digest
+        # (chart metadata + the packaged .tgz layer), and GHCR tags are mutable.
+        env:
+          DIGEST: ${{ needs.chart-publish.outputs.digest }}
+        run: |
+          set -euo pipefail
+          cosign sign --yes "${CHART_REPO#oci://}/nilchela@${DIGEST}"
+
+      - name: Verify the signature
+        # The same identity check a consumer runs: issuer is GitHub Actions'
+        # OIDC token endpoint, and the certificate names this workflow on main.
+        env:
+          DIGEST: ${{ needs.chart-publish.outputs.digest }}
+        run: |
+          set -euo pipefail
+          cosign verify "${CHART_REPO#oci://}/nilchela@${DIGEST}" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity-regexp "^https://github\.com/${GITHUB_REPOSITORY}/\.github/workflows/nilchela-chart-publish\.yaml@refs/heads/main$"
 
   chart-tag:
     name: Tag

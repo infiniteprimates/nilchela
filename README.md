@@ -155,7 +155,16 @@ cosign verify ghcr.io/infiniteprimates/nilchela:<version> \
 
 **The enhanced image** (`ghcr.io/infiniteprimates/nilchela-enhanced`) releases on the same `v*` git-tag flow and the same tag set — the upstream ZeroClaw version is recorded in its OCI labels, not in the tag. See [`docs/docker.md` → Publish the enhanced image](docs/docker.md#publish-the-enhanced-image).
 
-**The chart** goes to the same registry as an OCI artifact (`ghcr.io/infiniteprimates/charts/nilchela`) **on every push to `main`**, by [`.github/workflows/nilchela-chart-publish.yaml`](.github/workflows/nilchela-chart-publish.yaml). The event is not the trigger — the version is: the workflow reads `version:` from `charts/nilchela/Chart.yaml`, probes the registry, and publishes only if that version is absent. So a chart release is a version bump, a merge that does not bump it is a no-op, and a published version is immutable. Each publish creates the annotated tag `chart-v<version>` on the merge commit it came from.
+**The chart** goes to the same registry as an OCI artifact (`ghcr.io/infiniteprimates/charts/nilchela`) **on every push to `main`**, by [`.github/workflows/nilchela-chart-publish.yaml`](.github/workflows/nilchela-chart-publish.yaml). The event is not the trigger — the version is: the workflow reads `version:` from `charts/nilchela/Chart.yaml`, probes the registry, and publishes only if that version is absent. So a chart release is a version bump, a merge that does not bump it is a no-op, and a published version is immutable. Each publish creates the annotated tag `chart-v<version>` on the merge commit it came from, and signs the published OCI manifest digest keyless with cosign — the same Fulcio/Rekor flow the images use, verified in the same run:
+
+```bash
+cosign verify ghcr.io/infiniteprimates/charts/nilchela:<version> \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity-regexp '^https://github\.com/infiniteprimates/nilchela/\.github/workflows/nilchela-chart-publish\.yaml@refs/heads/main$'
+```
+
+Helm itself does not verify that signature; `cosign verify` (or an OCI client
+that checks cosign signatures, such as Flux's `OCIRepository` `verify`) does.
 
 GHCR creates either package on first push and defaults it to **private** — set its visibility to public in the package settings, or nobody outside the org can pull it.
 
