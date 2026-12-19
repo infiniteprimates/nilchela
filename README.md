@@ -8,7 +8,9 @@
 
 ---
 
-[![Artifact Hub](https://img.shields.io/endpoint?url=https://artifacthub.io/badge/repository/nilchela)](https://artifacthub.io/packages/search?repo=nilchela) [![Artifact Hub](https://img.shields.io/endpoint?url=https://artifacthub.io/badge/repository/nilchela-charts)](https://artifacthub.io/packages/search?repo=nilchela-charts)
+[![Artifact Hub](https://img.shields.io/endpoint?url=https://artifacthub.io/badge/repository/nilchela)](https://artifacthub.io/packages/search?repo=nilchela)
+[![Artifact Hub](https://img.shields.io/endpoint?url=https://artifacthub.io/badge/repository/nilchela-enhanced)](https://artifacthub.io/packages/search?repo=nilchela-enhanced)
+[![Artifact Hub](https://img.shields.io/endpoint?url=https://artifacthub.io/badge/repository/nilchela-charts)](https://artifacthub.io/packages/search?repo=nilchela-charts)
 
 A thin, development-enabled image for [ZeroClaw](https://github.com/zeroclaw-labs/zeroclaw) agents — the official base plus a clean pattern for provisioning language toolchains *at runtime* instead of baking them in, built on `build-essential` and the [`mise`](https://mise.jdx.dev) version manager. It ships in two variants: **basic** (the official ZeroClaw base, untouched) and **enhanced** (ZeroClaw built from source on Debian trixie, with extra features) — see [Two variants](#two-variants-basic-and-enhanced).
 
@@ -142,6 +144,14 @@ Start from [`mise.toml.example`](mise.toml.example), and read [`docs/docker.md` 
 Two images and a chart ship from this repo, and they release on different triggers.
 
 **The basic image** goes to **GitHub Container Registry** (`ghcr.io/infiniteprimates/nilchela`) **on `v*` git tags only**, multi-arch, as `<semver>` / `<major>.<minor>` / `sha-<commit>`. No `latest`. Pull requests build but never push. Push a `v*` tag to publish; pushing to `main` publishes no image.
+
+**Both images** carry the same publish guarantees: a fixable-only Trivy gate (CRITICAL/HIGH, unfixed findings do not block) runs on the pushed digest before any tag is applied; the image carries an SBOM and SLSA provenance attestation; and the published index digest is signed keyless with cosign. Verify the basic image:
+
+```bash
+cosign verify ghcr.io/infiniteprimates/nilchela:<version> \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity-regexp '^https://github\.com/infiniteprimates/nilchela/\.github/workflows/nilchela-container-build-publish\.yaml@refs/tags/'
+```
 
 **The enhanced image** (`ghcr.io/infiniteprimates/nilchela-enhanced`) releases on the same `v*` git-tag flow and the same tag set — the upstream ZeroClaw version is recorded in its OCI labels, not in the tag. See [`docs/docker.md` → Publish the enhanced image](docs/docker.md#publish-the-enhanced-image).
 
