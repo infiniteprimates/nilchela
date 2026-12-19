@@ -63,13 +63,6 @@ COPY LICENSE-MIT LICENSE-APACHE NOTICE /usr/share/doc/nilchela/
 # installing libssl-dev (OpenSSL headers) — portability-lean default.
 # unzip + xz-utils = needed by mise to extract toolchain archives at install.
 # jq + git-lfs + openssh-client = general dev/ops conveniences.
-#
-# `apt-get upgrade` before the install is not optional: the Trivy gate fails
-# every fixable HIGH/CRITICAL finding, and packages already present in the
-# base image never move because `apt-get install` only upgrades what it names.
-# v0.1.7's tag run failed the gate on 16 such fixes from the base (util-linux,
-# libpam, zstd, shadow-utils, zlib) — the same fix the enhanced image took for
-# v0.1.4.
 RUN apt-get update \
     && apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends \
