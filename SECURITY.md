@@ -4,7 +4,8 @@
 
 nilchela is a thin, opinionated build recipe on top of the official
 [ZeroClaw](https://github.com/zeroclaw-labs/zeroclaw) base image. We publish
-the in-progress `latest` tag plus semver tags; only the most recent semver
+semver tags (`<semver>`, `<major>.<minor>`), `sha-<commit>` tags, and a moving
+`latest` tag that follows the newest release; only the most recent semver
 release and the tip of the default branch are actively maintained.
 
 ## Reporting a vulnerability

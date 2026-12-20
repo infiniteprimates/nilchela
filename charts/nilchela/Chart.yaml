@@ -9,12 +9,12 @@ type: application
 # the image's own versioning, which also begins at v0.0.0. Pre-1.0, so a breaking
 # change to the values interface is a minor bump: 0.1.0 renamed `storage` to
 # `volumes.required` and added `volumes.extra`.
-version: 0.2.5
+version: 0.2.6
 
 # Application version — the nilchela IMAGE version this chart deploys by
 # default. An empty `image.tag` in values.yaml means this value;
 # tests/chart_contract.py fails the build if the two drift.
-appVersion: 0.1.3
+appVersion: 0.1.8
 
 # The bjw-s `common` library requires Kubernetes >= 1.31 -- read off the
 # dependency's own Chart.yaml (`common` 5.2.1 declares `>=1.31.0-0`), not
@@ -48,6 +48,29 @@ maintainers:
 # Source: https://artifacthub.io/docs/topics/annotations/helm/
 annotations:
   artifacthub.io/license: MIT OR Apache-2.0
+  # Artifact Hub normally finds a chart's images by a dry-run install of the
+  # default values (artifacthub/hub, internal/tracker/source/helm/helm.go) —
+  # and that dry run is pinned to Kubernetes 1.29. This chart requires >= 1.31
+  # (the bjw-s `common` library's floor), so the dry run fails before it renders
+  # anything and Artifact Hub sees zero images to scan: the listing sat at
+  # "Last security scan: Not scanned yet" for a month. Declaring the images here
+  # is the documented alternative and replaces extraction from the render.
+  #
+  # Both variants are listed because the chart can run either (image.repository
+  # today; the `basic | enhanced` enum lands in S2.2). The tags are appVersion —
+  # a third copy of that number in the chart, so chart_contract.py asserts the
+  # annotation matches appVersion for both images.
+  artifacthub.io/images: |
+    - name: nilchela
+      image: ghcr.io/infiniteprimates/nilchela:0.1.8
+      platforms:
+        - linux/amd64
+        - linux/arm64
+    - name: nilchela-enhanced
+      image: ghcr.io/infiniteprimates/nilchela-enhanced:0.1.8
+      platforms:
+        - linux/amd64
+        - linux/arm64
 
 # The dependency is `common` (type: library), NOT `app-template`. A library chart
 # has no values interface of its own — it is a set of named templates. This

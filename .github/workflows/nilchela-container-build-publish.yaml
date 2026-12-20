@@ -1,29 +1,49 @@
-# Build & publish the nilchela image to GHCR on version tags only.
+# Build & publish the two nilchela images — basic (ghcr.io/.../nilchela) and
+# enhanced (ghcr.io/.../nilchela-enhanced) — to GHCR on version tags only.
 #
-# GHCR auto-creates the `ghcr.io/infiniteprimates/nilchela` package on first
-# push, but it defaults to PRIVATE — set its visibility to "public" in the GHCR
-# package settings to publish it. The workflow runs with the default
-# GITHUB_TOKEN, which has `packages: write` via the `permissions` block below.
+# ONE TAG, TWO IMAGES (S2.1). Both images are built from the same repo tag so
+# their versions move together, and a single gate publishes both: every one of
+# the four per-architecture legs must pass its build and Trivy gate before the
+# `merge` job runs at all, so a red leg never leaves either image half-published.
 #
-# Multi-arch: builds amd64 natively and arm64 under QEMU emulation, both from
-# the one ubuntu-26.04 runner via buildx (both your x86 cluster and any arm64
-# host pull the correct manifest). Emulation is cheap here because this image
-# compiles nothing; the enhanced image, which compiles Rust, uses native
-# runners per architecture (nilchela-enhanced-container-build-publish.yaml).
+# Shape, shared by both images:
+#   - one native runner per architecture — linux/amd64 on ubuntu-26.04,
+#     linux/arm64 on ubuntu-26.04-arm — each pushing its image by digest only.
+#     Never one buildx --platform a,b invocation: that puts the arm64 leg on
+#     QEMU, where rustc OOMs at 16 GiB (v0.1.4).
+#   - a fixable-only Trivy gate on each leg (CRITICAL/HIGH, --ignore-unfixed):
+#     an unfixable base CVE must not block every build (policy: S3.2). The gate
+#     lives in .github/actions/trivy-gate so both images run the same code.
+#   - the `merge` job creates both multi-arch indexes, applies the tag set and
+#     the index annotations (Artifact Hub reads a multi-arch image's metadata
+#     from the index annotations), signs each index keyless with cosign and
+#     verifies the signature — one action, .github/actions/merge-sign-tag.
+#   - the `release` job records both index digests in the GitHub release notes
+#     for the tag.
 #
-# Publish guarantees, same policy as the enhanced image (S1.7):
-#   - the build pushes by digest only — nothing is tagged yet;
-#   - a fixable-only Trivy gate (CRITICAL/HIGH, --ignore-unfixed) scans both
-#     architectures, with severity totals recorded in the run summary;
-#   - only a green gate applies the tag set (docker buildx imagetools create);
-#   - the tagged index is signed keyless with cosign and verified;
-#   - SBOM and SLSA provenance attestations ride on the index
-#     (sbom: true, provenance: mode=max).
+# The basic image is a layer over ghcr.io/zeroclaw-labs/zeroclaw and compiles
+# nothing. The enhanced image is built from upstream's Dockerfile.debian at the
+# pin in docker/enhanced/pin.json with enhanced.patch applied, to its `binaries`
+# stage, then this repo's runtime Dockerfile on Debian trixie. The native arm64
+# runner's 16 GiB is not enough for the release profile's final fat-LTO link
+# (v0.1.4 run #1 died there with ResourceExhausted); upstream's own
+# scripts/ci/dist_runner_memory.sh adds an 8 GiB bounded swap before the build
+# and BuildKit runs one step at a time (max-parallelism = 1), then the swap is
+# released.
 #
-# HUMAN-COMMITTED BY DESIGN. The GitHub App has no `workflows` permission, so
-# an agent cannot create or update this file. S2.1 moves this image onto the
-# native-runner matrix (per-arch digest, merged index) the enhanced workflow
-# uses.
+# Publish guarantees, for both images: pushed by digest only until every leg and
+# gate is green; SBOM and SLSA provenance attestations on each per-arch image
+# (sbom: true, provenance: mode=max); a fixable-only Trivy gate; the tagged
+# index signed keyless with cosign and verified. The tag set is `<semver>`,
+# `<major>.<minor>`, `sha-<commit>` and a moving `latest` — deliberately kept
+# as a convenience pointer for test instances and for "what is the newest
+# release?" lookups; deployments pin a version or digest.
+#
+# HUMAN-COMMITTED BY DESIGN. The GitHub App has no `workflows` permission, so an
+# agent cannot create or update this file -- GitHub rejects the push outright:
+#
+#   refusing to allow a GitHub App to create or update workflow
+#   `.github/workflows/nilchela-container-build-publish.yaml` without `workflows` permission
 name: Nilchela Container Build and Publish
 
 on:
@@ -32,22 +52,33 @@ on:
 
 env:
   REGISTRY: ghcr.io
-  IMAGE_NAME: ${{ github.repository }}   # infiniteprimates/nilchela
+  BASIC_IMAGE: ${{ github.repository }}                    # .../nilchela
+  ENHANCED_IMAGE: ${{ github.repository }}-enhanced        # .../nilchela-enhanced
 
 permissions:
   contents: read
-  packages: write
-  id-token: write   # cosign keyless signing (GitHub OIDC)
 
 jobs:
-  container-build:
-    runs-on: ubuntu-26.04
+  basic-build:
+    name: Basic build (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            platform: linux/amd64
+            runner: ubuntu-26.04
+          - arch: arm64
+            platform: linux/arm64
+            runner: ubuntu-26.04-arm
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-
-      - name: Set up QEMU (for arm64 emulation during multi-arch)
-        uses: docker/setup-qemu-action@v4
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
@@ -59,138 +90,407 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Generate image tags, labels & annotations
+      - name: Generate image labels
         id: meta
         uses: docker/metadata-action@v6
         with:
-          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
-          tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=sha
-          # Artifact Hub reads a multi-arch image's metadata from the INDEX
-          # annotations, and they take precedence over the per-arch image
-          # labels. The action's annotations output carries the
-          # org.opencontainers.image.* set — including the two fields Artifact
-          # Hub requires, created and description — plus the two Artifact Hub
-          # keys. The repository description is empty, so override it here as
-          # well as in the labels below.
-          annotations: |
-            io.artifacthub.package.readme-url=https://raw.githubusercontent.com/infiniteprimates/nilchela/main/README.md
-            io.artifacthub.package.logo-url=https://raw.githubusercontent.com/infiniteprimates/nilchela/main/docs/assets/nilchela-logo.svg
-            org.opencontainers.image.description=A thin, opinionated ZeroClaw dev image that installs mise-managed toolchains at runtime instead of baking them into the image.
+          images: ${{ env.REGISTRY }}/${{ env.BASIC_IMAGE }}
           # The action emits org.opencontainers.image.description as an empty
-          # label while the repository has no description. Override it, or the
-          # listing indexes with no description at all.
+          # label while the repository has no description — override it.
           labels: |
             org.opencontainers.image.description=A thin, opinionated ZeroClaw dev image that installs mise-managed toolchains at runtime instead of baking them into the image.
-        env:
-          # Artifact Hub reads index-level annotations first on a multi-arch
-          # image and falls back to image metadata, so annotate both levels.
-          # This needs the build to produce an index -- it does, on two
-          # platforms; a single-platform build would need 'index' dropped here.
-          DOCKER_METADATA_ANNOTATIONS_LEVELS: manifest,index
 
-      - name: Build & push by digest (untagged until the gate passes)
+      - name: Build and push the basic image by digest (native ${{ matrix.arch }})
         id: build
         uses: docker/build-push-action@v7
         with:
           context: .
           file: ./docker/basic/Dockerfile
-          platforms: linux/amd64,linux/arm64
+          platforms: ${{ matrix.platform }}
           labels: ${{ steps.meta.outputs.labels }}
-          annotations: ${{ steps.meta.outputs.annotations }}
-          # push-by-digest with oci-mediatypes: the tag step below needs an OCI
+          # push-by-digest with oci-mediatypes: the merge job needs an OCI
           # index to annotate (imagetools create refuses annotations on a Docker
           # manifest list).
-          outputs: type=image,name=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }},push-by-digest=true,name-canonical=true,oci-mediatypes=true,push=true
+          outputs: type=image,name=${{ env.REGISTRY }}/${{ env.BASIC_IMAGE }},push-by-digest=true,name-canonical=true,oci-mediatypes=true,push=true
           sbom: true
           provenance: mode=max
-
           # No build-args: ZEROCLAW_VERSION and MISE_VERSION default from the
           # Dockerfile ARG lines, the single source of truth. Bump there only.
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Install Trivy
-        run: |
-          curl -fsSL https://raw.githubusercontent.com/aquasecurity/trivy/v0.77.0/contrib/install.sh \
-            | sudo sh -s -- -b /usr/local/bin v0.77.0
-
-      - name: Record the Trivy baseline, run the fixable-only gate
-        run: |
-          set -euo pipefail
-          REF="${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ steps.build.outputs.digest }}"
-          echo "### nilchela — basic" >> "$GITHUB_STEP_SUMMARY"
-          echo >> "$GITHUB_STEP_SUMMARY"
-          for platform in linux/amd64 linux/arm64; do
-            arch="${platform##*/}"
-            # Full scan (all severities) for the baseline record; the gate below
-            # runs Trivy's own policy rather than a re-implementation.
-            trivy image --no-progress --platform "$platform" \
-              --format json --output "trivy-${arch}.json" "$REF"
-            echo "- Trivy 0.77.0 (${platform}): $(jq -r '[.Results[]?.Vulnerabilities[]?.Severity] | group_by(.) | map("\(.[0])=\(length)") | join(" ")' "trivy-${arch}.json")" >> "$GITHUB_STEP_SUMMARY"
-
-            # The gate: fixable CRITICAL/HIGH only — an unfixable base CVE must
-            # not block every build.
-            trivy image --no-progress --platform "$platform" \
-              --ignore-unfixed --severity CRITICAL,HIGH --exit-code 1 "$REF"
-          done
-
-      - name: Apply the tag set (only after the gate passes)
-        id: tag
-        env:
-          TAGS: ${{ steps.meta.outputs.tags }}
-          ANNOTATIONS: ${{ steps.meta.outputs.annotations }}
-        run: |
-          set -euo pipefail
-          tag_args=()
-          while IFS= read -r tag; do
-            [ -n "$tag" ] && tag_args+=(-t "$tag")
-          done <<< "$TAGS"
-          annotation_args=()
-          # metadata-action's annotations output is level-prefixed (the step
-          # sets DOCKER_METADATA_ANNOTATIONS_LEVELS: manifest,index), and
-          # imagetools create takes the same level:key=value form — keep the
-          # index-level lines verbatim. Re-prefixing would yield
-          # index:manifest:key, which buildx accepts as a literal key.
-          while IFS= read -r annotation; do
-            case "$annotation" in
-              index:*) annotation_args+=(--annotation "$annotation") ;;
-            esac
-          done <<< "$ANNOTATIONS"
-          docker buildx imagetools create \
-            --metadata-file tag-metadata.json \
-            "${annotation_args[@]}" \
-            "${tag_args[@]}" \
-            "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ steps.build.outputs.digest }}"
-          digest=$(jq -r '."containerimage.digest" // ."containerimage.descriptor".digest' tag-metadata.json)
-          echo "index digest: $digest"
-          echo "digest=$digest" >> "$GITHUB_OUTPUT"
-
-      - name: Verify the index carries both architectures
-        run: |
-          docker buildx imagetools inspect --raw \
-            "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ steps.tag.outputs.digest }}" \
-            > index.json
-          jq -e '([.manifests[].platform.architecture?] | index("amd64")) != null
-                 and ([.manifests[].platform.architecture?] | index("arm64")) != null' \
-            index.json > /dev/null
-          echo "platforms: $(jq -r '[.manifests[].platform.architecture?] | join(", ")' index.json)"
-
-      - name: Install cosign
-        uses: sigstore/cosign-installer@v4.1.4
+      - name: Trivy gate
+        uses: ./.github/actions/trivy-gate
         with:
-          cosign-release: v3.1.7
+          image-ref: ${{ env.REGISTRY }}/${{ env.BASIC_IMAGE }}@${{ steps.build.outputs.digest }}
+          platform: ${{ matrix.platform }}
+          heading: "nilchela — basic"
+          report: trivy-${{ matrix.arch }}.json
 
-      - name: Sign the image index (keyless)
+      - name: Upload the pushed digest
         run: |
-          cosign sign --yes \
-            "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ steps.tag.outputs.digest }}"
+          printf '%s\n' "${{ steps.build.outputs.digest }}" > "digest-basic-${{ matrix.arch }}.txt"
+          cat "digest-basic-${{ matrix.arch }}.txt"
 
-      - name: Verify the signature
+      - name: Upload digest artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: digest-basic-${{ matrix.arch }}
+          path: digest-basic-${{ matrix.arch }}.txt
+
+  enhanced-build:
+    name: Enhanced build (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 150
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            platform: linux/amd64
+            runner: ubuntu-26.04
+          - arch: arm64
+            platform: linux/arm64
+            runner: ubuntu-26.04-arm
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Read the upstream pin
+        id: pin
         run: |
-          cosign verify \
-            "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ steps.tag.outputs.digest }}" \
-            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-            --certificate-identity-regexp "^https://github\.com/${GITHUB_REPOSITORY}/\.github/workflows/nilchela-container-build-publish\.yaml@refs/tags/"
+          {
+            echo "repo=$(jq -r .repo docker/enhanced/pin.json)"
+            echo "tag=$(jq -r .tag docker/enhanced/pin.json)"
+            echo "commit=$(jq -r .commit docker/enhanced/pin.json)"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Pin resolves to its commit, and enhanced.patch applies
+        run: python3 docker/enhanced/rebase.py --check
+
+      - name: Checkout the pinned upstream source
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ steps.pin.outputs.repo }}
+          ref: ${{ steps.pin.outputs.commit }}
+          path: upstream
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Apply enhanced.patch to upstream's Dockerfile.debian
+        run: git -C upstream apply ../docker/enhanced/enhanced.patch
+
+      - name: Free disk space
+        run: |
+          # The runner SSD is ~14 GB and a cold Rust build plus its caches
+          # needs more; drop toolchains this job never touches.
+          sudo rm -rf \
+            /usr/local/lib/android \
+            /usr/share/dotnet \
+            /opt/ghc \
+            /opt/hostedtoolcache/CodeQL \
+            /usr/local/share/boost \
+            /usr/share/swift \
+            /usr/local/.ghcup \
+            /usr/local/graalvm \
+            /usr/local/share/chromium
+          sudo apt-get clean
+          df -h /
+
+      # Upstream's own arm64 remedy for the hosted runner's 16 GiB limit: the
+      # release profile's fat-LTO link of zeroclaw is OOM-killed on the arm64
+      # runner (v0.1.4 run #1: ResourceExhausted, rustc SIGKILL at 689 s; the
+      # amd64 leg passed the same stage). zeroclaw's docker-publish.yml gives
+      # the same leg an 8 GiB bounded swap and BuildKit max-parallelism = 1;
+      # the helper is the pinned upstream's own script, already checked out.
+      - name: Prepare bounded build memory (arm64)
+        id: memory
+        if: matrix.arch == 'arm64'
+        timeout-minutes: 5
+        shell: bash
+        run: bash upstream/scripts/ci/dist_runner_memory.sh prepare
+
+      - name: Set up Docker Buildx (one step at a time on arm64)
+        if: matrix.arch == 'arm64'
+        uses: docker/setup-buildx-action@v4
+        with:
+          buildkitd-config-inline: |
+            [worker.oci]
+              max-parallelism = 1
+
+      - name: Set up Docker Buildx
+        if: matrix.arch != 'arm64'
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Generate image labels
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.ENHANCED_IMAGE }}
+          # The action emits org.opencontainers.image.description as an empty
+          # label while the repository has no description — override it.
+          labels: |
+            org.opencontainers.image.description=Full ZeroClaw dev image: Debian trixie runtime with sandbox-landlock, mise-managed toolchains installed at runtime.
+
+      - name: Build the upstream binaries stage (native ${{ matrix.arch }})
+        run: |
+          docker buildx build \
+            --platform ${{ matrix.platform }} \
+            --target binaries \
+            --build-arg ZEROCLAW_BUILD_ID=${{ steps.pin.outputs.commit }} \
+            --output type=oci,dest=zc-bin-oci,tar=false \
+            -f upstream/Dockerfile.debian \
+            upstream
+
+      - name: Build and push the enhanced image by digest (native ${{ matrix.arch }})
+        id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ./docker/enhanced/Dockerfile
+          platforms: ${{ matrix.platform }}
+          build-contexts: |
+            bin=oci-layout://zc-bin-oci
+          build-args: |
+            BIN=bin
+          labels: ${{ steps.meta.outputs.labels }}
+          outputs: type=image,name=${{ env.REGISTRY }}/${{ env.ENHANCED_IMAGE }},push-by-digest=true,name-canonical=true,oci-mediatypes=true,push=true
+          provenance: mode=max
+          sbom: true
+
+      - name: Assert the build id and record the image facts
+        env:
+          IMAGE_REF: ${{ env.REGISTRY }}/${{ env.ENHANCED_IMAGE }}@${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          docker pull "$IMAGE_REF"
+
+          # ZEROCLAW_BUILD_ID was passed to the binaries stage; the binary must
+          # name the pinned commit, not `(unknown)`.
+          version=$(docker run --rm --entrypoint /usr/local/bin/zeroclaw "$IMAGE_REF" --version)
+          echo "zeroclaw --version: $version"
+          case "$version" in
+            *"(unknown)"*)
+              echo "::error::zeroclaw --version reports an unknown build id"
+              exit 1 ;;
+            *"${{ steps.pin.outputs.commit }}"*) ;;
+            *)
+              echo "::error::zeroclaw --version does not name the pinned commit ${{ steps.pin.outputs.commit }}"
+              exit 1 ;;
+          esac
+
+          {
+            echo "### nilchela-enhanced — \`${{ matrix.platform }}\`"
+            echo
+            echo "- image size (uncompressed): $(docker image inspect --format '{{.Size}}' "$IMAGE_REF") bytes"
+            echo "- zeroclaw --version: \`${version}\`"
+            echo "- binary sha256:"
+            docker run --rm --entrypoint sha256sum "$IMAGE_REF" \
+              /usr/local/bin/zeroclaw /usr/local/bin/zerocode \
+              | sed 's/^\([0-9a-f]*\)  \(.*\)$/- `\1` \2/'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Trivy gate
+        uses: ./.github/actions/trivy-gate
+        with:
+          image-ref: ${{ env.REGISTRY }}/${{ env.ENHANCED_IMAGE }}@${{ steps.build.outputs.digest }}
+          platform: ${{ matrix.platform }}
+          report: trivy-${{ matrix.arch }}.json
+
+      - name: Upload the pushed digest
+        run: |
+          printf '%s\n' "${{ steps.build.outputs.digest }}" > "digest-enhanced-${{ matrix.arch }}.txt"
+          cat "digest-enhanced-${{ matrix.arch }}.txt"
+
+      - name: Upload digest artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: digest-enhanced-${{ matrix.arch }}
+          path: digest-enhanced-${{ matrix.arch }}.txt
+
+      # Releases the bounded swap the arm64 leg prepared; without the receipt
+      # the script touches nothing (the prepare step releases its own file if
+      # it failed mid-way).
+      - name: Release bounded build memory (arm64)
+        if: always() && matrix.arch == 'arm64'
+        timeout-minutes: 5
+        shell: bash
+        env:
+          ZC_DIST_SWAP_FILE: ${{ steps.memory.outputs.swap_file }}
+          ZC_DIST_SWAP_IDENTITY: ${{ steps.memory.outputs.swap_identity }}
+        run: bash upstream/scripts/ci/dist_runner_memory.sh cleanup
+
+  merge:
+    name: Merge, sign and tag
+    # THE GATE FOR BOTH IMAGES. It needs all four build legs, so a red build or
+    # a red Trivy gate on either image or either architecture means this job
+    # never runs: nothing is tagged, and the images cannot half-publish.
+    # Within this job the two indexes are tagged one after the other; a registry
+    # failure between the two is the one way to leave a partial result, and the
+    # failed job can simply be re-run (each step is idempotent).
+    needs: [basic-build, enhanced-build]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+      id-token: write   # cosign keyless signing (GitHub OIDC)
+    outputs:
+      basic-digest: ${{ steps.basic.outputs.digest }}
+      enhanced-digest: ${{ steps.enhanced.outputs.digest }}
+    steps:
+      - name: Checkout
+        # The local composite actions below live in the repository.
+        uses: actions/checkout@v7
+
+      - name: Download the per-arch digests
+        uses: actions/download-artifact@v8
+        with:
+          pattern: digest-*
+          path: digests
+          merge-multiple: true
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Generate the basic image tags and index annotations
+        id: meta-basic
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.BASIC_IMAGE }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=sha
+            type=raw,value=latest
+          # The tag set is <semver> / <major>.<minor> / sha-<commit> / latest.
+          # `latest` is deliberate: it is the convenience pointer for a test
+          # instance and for a "newest release" lookup. It moves on each v*
+          # tag, so deployments pin a version or digest, never `latest`.
+          # `latest` is spelled out as a raw line rather than left to the
+          # action's default flavor so the whole tag set is in one place.
+          flavor: latest=false
+          # Artifact Hub reads a multi-arch image's metadata from the INDEX
+          # annotations, and they take precedence over the per-arch image
+          # labels. The action's annotations output carries the
+          # org.opencontainers.image.* set — including the two fields Artifact
+          # Hub requires, created and description — plus the two Artifact Hub
+          # keys. The repository description is empty, so override it here.
+          annotations: |
+            io.artifacthub.package.readme-url=https://raw.githubusercontent.com/infiniteprimates/nilchela/main/README.md
+            io.artifacthub.package.logo-url=https://raw.githubusercontent.com/infiniteprimates/nilchela/main/docs/assets/nilchela-logo.svg
+            org.opencontainers.image.description=A thin, opinionated ZeroClaw dev image that installs mise-managed toolchains at runtime instead of baking them into the image.
+        env:
+          # The annotations output is level-prefixed and its default level is
+          # `manifest`; buildx imagetools create takes the same level:key=value
+          # form, so emit index-level lines directly — this job only builds the
+          # index.
+          DOCKER_METADATA_ANNOTATIONS_LEVELS: index
+
+      - name: Merge, sign and tag the basic index
+        id: basic
+        uses: ./.github/actions/merge-sign-tag
+        with:
+          image: ${{ env.REGISTRY }}/${{ env.BASIC_IMAGE }}
+          digest-prefix: digest-basic-
+          tags: ${{ steps.meta-basic.outputs.tags }}
+          annotations: ${{ steps.meta-basic.outputs.annotations }}
+
+      - name: Generate the enhanced image tags and index annotations
+        id: meta-enhanced
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.ENHANCED_IMAGE }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=sha
+            type=raw,value=latest
+          flavor: latest=false
+          annotations: |
+            io.artifacthub.package.readme-url=https://raw.githubusercontent.com/infiniteprimates/nilchela/main/README.md
+            io.artifacthub.package.logo-url=https://raw.githubusercontent.com/infiniteprimates/nilchela/main/docs/assets/nilchela-logo.svg
+            org.opencontainers.image.description=Full ZeroClaw dev image: Debian trixie runtime with sandbox-landlock, mise-managed toolchains installed at runtime.
+        env:
+          DOCKER_METADATA_ANNOTATIONS_LEVELS: index
+
+      - name: Merge, sign and tag the enhanced index
+        id: enhanced
+        uses: ./.github/actions/merge-sign-tag
+        with:
+          image: ${{ env.REGISTRY }}/${{ env.ENHANCED_IMAGE }}
+          digest-prefix: digest-enhanced-
+          tags: ${{ steps.meta-enhanced.outputs.tags }}
+          annotations: ${{ steps.meta-enhanced.outputs.annotations }}
+
+  release:
+    name: Release notes
+    needs: merge
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: write   # to edit the GitHub release for the tag
+    steps:
+      - name: Record the image digests in the release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          BASIC_IMAGE: ${{ env.REGISTRY }}/${{ env.BASIC_IMAGE }}
+          ENHANCED_IMAGE: ${{ env.REGISTRY }}/${{ env.ENHANCED_IMAGE }}
+          BASIC_DIGEST: ${{ needs.merge.outputs.basic-digest }}
+          ENHANCED_DIGEST: ${{ needs.merge.outputs.enhanced-digest }}
+        run: |
+          set -euo pipefail
+
+          # A release for the tag normally exists already (publishing a draft
+          # creates the tag and GitHub generates the notes). If the tag was
+          # pushed without one, create it from the generated notes so the
+          # digests have a place to land.
+          if ! gh release view "$TAG" > /dev/null 2>&1; then
+            gh release create "$TAG" --title "$TAG" --generate-notes --verify-tag
+          fi
+
+          gh release view "$TAG" --json body --jq .body > current.md
+
+          python3 - current.md next.md <<'PY'
+          import os
+          import sys
+
+          with open(sys.argv[1], encoding="utf-8") as handle:
+              body = handle.read()
+
+          # Idempotent across re-runs: a previous digest block is replaced, not
+          # duplicated.
+          marker = "<!-- nilchela-image-digests -->"
+          body = body.split(marker, 1)[0].rstrip()
+
+          block = "\n".join([
+              marker,
+              "## Image digests",
+              "",
+              f"- `{os.environ['BASIC_IMAGE']}`: `{os.environ['BASIC_DIGEST']}`",
+              f"- `{os.environ['ENHANCED_IMAGE']}`: `{os.environ['ENHANCED_DIGEST']}`",
+              "",
+          ])
+          with open(sys.argv[2], "w", encoding="utf-8") as handle:
+              handle.write((body + "\n\n" if body else "") + block)
+          PY
+
+          gh release edit "$TAG" --notes-file next.md

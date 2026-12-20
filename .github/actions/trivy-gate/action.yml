@@ -1,0 +1,82 @@
+# Install Trivy at the pinned version, record the full severity baseline in the
+# run summary and gate on any FIXABLE CRITICAL/HIGH finding in the image digest.
+#
+# Shared by both image matrices (basic and enhanced) and both architectures —
+# one action so the gate policy (fixable-only; S3.2) cannot drift between them.
+# The workflow needs the repository checked out (`actions/checkout`) before it
+# can call a local action.
+name: Trivy gate
+description: >
+  Scan a pushed image digest with Trivy: record the full severity totals in the
+  step summary, then fail on fixable CRITICAL/HIGH (--ignore-unfixed) — an
+  unfixable base CVE must not block every build.
+
+inputs:
+  image-ref:
+    description: Image reference pinned by digest (registry/repository@sha256:...)
+    required: true
+  platform:
+    description: Platform to scan, e.g. linux/amd64
+    required: true
+  heading:
+    description: Optional step-summary heading, written as "### <heading>"
+    required: false
+    default: ""
+  report:
+    description: Path of the JSON report to write
+    required: false
+    default: trivy.json
+  trivy-version:
+    description: Trivy release to install
+    required: false
+    default: v0.77.0
+
+outputs:
+  totals:
+    description: Severity totals from the full scan, e.g. "CRITICAL=0 HIGH=3"
+    value: ${{ steps.scan.outputs.totals }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install Trivy
+      shell: bash
+      env:
+        TRIVY_VERSION: ${{ inputs.trivy-version }}
+      run: |
+        set -euo pipefail
+        curl -fsSL "https://raw.githubusercontent.com/aquasecurity/trivy/${TRIVY_VERSION}/contrib/install.sh" \
+          | sudo sh -s -- -b /usr/local/bin "${TRIVY_VERSION}"
+
+    - name: Record the baseline and run the fixable-only gate
+      id: scan
+      shell: bash
+      env:
+        IMAGE_REF: ${{ inputs.image-ref }}
+        PLATFORM: ${{ inputs.platform }}
+        HEADING: ${{ inputs.heading }}
+        REPORT: ${{ inputs.report }}
+        TRIVY_VERSION: ${{ inputs.trivy-version }}
+      run: |
+        set -euo pipefail
+
+        # Full scan (all severities) for the baseline record; the gate below
+        # runs Trivy's own policy rather than a re-implementation.
+        trivy image --no-progress --platform "$PLATFORM" \
+          --format json --output "$REPORT" "$IMAGE_REF"
+        totals="$(jq -r '[.Results[]?.Vulnerabilities[]?.Severity]
+          | group_by(.) | map("\(.[0])=\(length)") | join(" ")' "$REPORT")"
+        echo "totals=${totals}" >> "$GITHUB_OUTPUT"
+
+        {
+          if [ -n "$HEADING" ]; then
+            echo "### ${HEADING}"
+            echo
+          fi
+          echo "- Trivy ${TRIVY_VERSION} (${PLATFORM}): ${totals}"
+        } >> "$GITHUB_STEP_SUMMARY"
+
+        # The gate: fixable CRITICAL/HIGH only — an unfixable base CVE must not
+        # block every build.
+        trivy image --no-progress --platform "$PLATFORM" \
+          --ignore-unfixed --severity CRITICAL,HIGH --exit-code 1 "$IMAGE_REF"

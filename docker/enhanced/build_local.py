@@ -2,7 +2,8 @@
 """build_local.py — build the enhanced image on this machine. Never pushes.
 
 Mirrors the steps of
-.github/workflows/nilchela-enhanced-container-build-publish.yaml:
+.github/workflows/nilchela-container-build-publish.yaml (the enhanced-build
+leg):
   1. assert the pin and that enhanced.patch applies  (rebase.py --check)
   2. fetch upstream at the pinned tag, verify the commit, apply the patch
   3. build upstream's `binaries` stage into a local OCI layout

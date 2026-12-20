@@ -138,12 +138,16 @@ step 2 alone.
 ### Publish the enhanced image
 
 `ghcr.io/infiniteprimates/nilchela-enhanced` releases on the same repo `v*`
-git-tag flow and the same tag set as the basic image — `<semver>`,
-`<major>.<minor>`, `sha-<commit>`, no `latest`, multi-arch. The upstream
-ZeroClaw version is not in the tag: it is recorded in the image's OCI labels.
+git-tag flow, the same workflow, and the same tag set as the basic image —
+`<semver>`, `<major>.<minor>`, `sha-<commit>`, `latest`, multi-arch — and in
+the same run: one `v*` tag builds both images and the merge job publishes both
+indexes together, so either both land or neither does. The upstream ZeroClaw
+version is not in the tag: it is recorded in the image's OCI labels.
 
 The workflow is
-[`.github/workflows/nilchela-enhanced-container-build-publish.yaml`](../.github/workflows/nilchela-enhanced-container-build-publish.yaml):
+[`.github/workflows/nilchela-container-build-publish.yaml`](../.github/workflows/nilchela-container-build-publish.yaml)
+(see [Publishing](#publishing) for the job graph shared with the basic image).
+The enhanced leg:
 
 - **Native per-architecture builds** — `linux/amd64` on `ubuntu-26.04` and
   `linux/arm64` on `ubuntu-26.04-arm`; never one buildx invocation for both
@@ -171,7 +175,7 @@ Verify the signature:
 ```bash
 cosign verify ghcr.io/infiniteprimates/nilchela-enhanced:<version> \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  --certificate-identity-regexp '^https://github\.com/infiniteprimates/nilchela/\.github/workflows/nilchela-enhanced-container-build-publish\.yaml@refs/tags/'
+  --certificate-identity-regexp '^https://github\.com/infiniteprimates/nilchela/\.github/workflows/nilchela-container-build-publish\.yaml@refs/tags/'
 ```
 
 ---
@@ -347,22 +351,30 @@ balloon with disposable registries.
 The **basic** image is published to **GitHub Container Registry**
 (`ghcr.io/infiniteprimates/nilchela`) by
 [`.github/workflows/nilchela-container-build-publish.yaml`](../.github/workflows/nilchela-container-build-publish.yaml),
-which runs **on `v*` git tags only**:
+which runs **on `v*` git tags only**. The same run builds the **enhanced**
+image (`ghcr.io/infiniteprimates/nilchela-enhanced`) with the same tag set and
+the same gates; every leg of both images must pass before the merge job runs,
+so either both images publish or neither does:
 
 - **Tags** — `<semver>` (for example `0.0.3` from git tag `v0.0.3`),
-  `<major>.<minor>` (for example `0.0`), and `sha-<commit>`. There is no
-  `latest`: a moving tag on an agent image invites silent upgrades.
-- **Multi-arch** — `linux/amd64` native and `linux/arm64` under QEMU emulation,
-  both from the one runner (`docker/basic/Dockerfile` compiles nothing, so
-  emulation is cheap there).
+  `<major>.<minor>` (for example `0.0`), `sha-<commit>`, and `latest`.
+  `latest` is a moving pointer to the newest release — convenient for a test
+  instance or a "what's the latest?" lookup, but deployments pin `<semver>`,
+  `sha-<commit>`, or a digest so a redeploy never silently changes the image.
+- **Multi-arch** — one native runner per architecture (`linux/amd64` on
+  `ubuntu-26.04`, `linux/arm64` on `ubuntu-26.04-arm`), each pushing its image
+  by digest only; never one buildx invocation for both platforms.
 - **Gated before tagged** — the build pushes by digest only; a fixable-only
-  Trivy gate (CRITICAL/HIGH, `--ignore-unfixed`) scans both architectures and
+  Trivy gate (CRITICAL/HIGH, `--ignore-unfixed`) scans each architecture and
   fails the run before any tag is applied. Severity totals are recorded in the
   run summary on every build.
 - **SBOM + provenance** — BuildKit attaches an SBOM and SLSA provenance
-  attestation to the index (`sbom: true`, `provenance: mode=max`).
-- **Signing** — the tagged index is signed keyless with cosign (Sigstore
-  Fulcio/Rekor) and then verified.
+  attestation to each per-arch image (`sbom: true`, `provenance: mode=max`).
+- **Signing** — the merge job signs each merged index keyless with cosign
+  (Sigstore Fulcio/Rekor) and then verifies the signature. `latest` points at
+  the same signed index as the release tags.
+- **Release notes** — the `release` job records both index digests in the
+  GitHub release for the tag.
 - **Auto-created** — GHCR creates the package on first push, and defaults it to
   **private**. Set its visibility to "public" in the GHCR package settings, or
   nobody outside the org can pull it.

@@ -6,7 +6,7 @@ single-replica StatefulSet with its volumes, its `mise.toml` ConfigMap, the
 ownership model the image expects, and a ClusterIP Service in front of the
 ZeroClaw gateway.
 
-- Chart version: `0.2.5` · App version: `0.1.3` (the image tag it deploys)
+- Chart version: `0.2.6` · App version: `0.1.8` (the image tag it deploys)
 - Requires Kubernetes `>= 1.31` (the render library's floor) and Helm 3.x
 
 Consume the published artifact — no clone, no `repo add`:
@@ -278,7 +278,7 @@ The whole surface:
 ```yaml
 image:
   repository: ghcr.io/infiniteprimates/nilchela
-  tag: "0.1.3"                # empty means .Chart.AppVersion
+  tag: "0.1.8"                # empty means .Chart.AppVersion
   pullPolicy: IfNotPresent
 
 mise:                          # rendered into the chart's mise.toml
@@ -673,7 +673,7 @@ it. Both are avoided by this order:
      securityContext: { runAsUser: 65534, runAsGroup: 65534, runAsNonRoot: true }
      containers:
        - name: restore
-         image: ghcr.io/infiniteprimates/nilchela:0.1.3
+         image: ghcr.io/infiniteprimates/nilchela:0.1.8
          command: ["cp", "-p",
                    "/zeroclaw-data/.zeroclaw/config.toml.backup",
                    "/zeroclaw-data/.zeroclaw/config.toml"]

@@ -19,12 +19,15 @@ into a temporary directory, to inspect the artifact a recipient would actually
 receive. That needs the chart's dependencies resolved, which producing the render
 it inspects already required. Everything else is read-only.
 
-It also carries one *metadata* tripwire, because it is the only read-only check
+It also carries two *metadata* tripwires, because it is the only read-only check
 that already runs on every PR and already reads `Chart.yaml`: the chart's
 declared `kubeVersion` floor must not sit below the floor declared by the
-vendored render library. Our floor is a claim of ours, set deliberately; the
+vendored render library (our floor is a claim of ours, set deliberately; the
 dependency's is a *tripwire input, never a source*, and this check copies no
-number anywhere. See `check_kube_floor`.
+number anywhere — see `check_kube_floor`); and the `artifacthub.io/images`
+annotation must name both variant images at `appVersion` — Artifact Hub's image
+dry run is pinned to Kubernetes 1.29 and cannot render this chart — see
+`check_artifacthub_images`.
 
 Usage:
     helm template nilchela charts/nilchela > /tmp/rendered.yaml
@@ -911,6 +914,59 @@ def check_kube_floor(chart_dir: str, checker: Checker) -> None:
         )
 
 
+def check_artifacthub_images(chart_dir: str, checker: Checker) -> None:
+    """The Artifact Hub image list must name the images this chart deploys.
+
+    Artifact Hub normally discovers a chart's images by a Helm dry-run install
+    of the default values — and that dry run is pinned to Kubernetes 1.29
+    (artifacthub/hub, internal/tracker/source/helm/helm.go). This chart requires
+    >= 1.31 (`common`'s floor), so the dry run fails before it renders anything
+    and Artifact Hub sees zero images: the listing stays at "Not scanned yet".
+    The `artifacthub.io/images` annotation is the documented alternative and
+    replaces the detection.
+
+    That makes the annotation a third copy of appVersion (next to appVersion
+    itself and the rendered tag the contract test above checks). Assert it
+    rather than trusting it: both variants' image refs, tagged at appVersion.
+    """
+    with open(f"{chart_dir}/Chart.yaml", encoding="utf-8") as handle:
+        meta = yaml.safe_load(handle) or {}
+    app_version = str(meta.get("appVersion"))
+    with open(f"{chart_dir}/values.yaml", encoding="utf-8") as handle:
+        values = yaml.safe_load(handle) or {}
+    basic_repo = str((values.get("image") or {}).get("repository"))
+    expected = {
+        f"{basic_repo}:{app_version}",
+        f"{basic_repo}-enhanced:{app_version}",
+    }
+    raw = (meta.get("annotations") or {}).get("artifacthub.io/images")
+    checker.check("Chart.yaml declares artifacthub.io/images", bool(raw))
+    declared: object = []
+    if raw:
+        try:
+            declared = yaml.safe_load(raw)
+        except yaml.YAMLError as error:
+            checker.check("artifacthub.io/images parses as YAML", False, str(error))
+            declared = None
+    if declared is not None:
+        checker.check(
+            "artifacthub.io/images parses as a list",
+            isinstance(declared, list),
+            f"got {type(declared).__name__}",
+        )
+        if isinstance(declared, list):
+            images = {
+                str(entry.get("image"))
+                for entry in declared
+                if isinstance(entry, dict) and entry.get("image")
+            }
+            checker.check(
+                "artifacthub.io/images names both variants at appVersion",
+                images == expected,
+                f"declared={sorted(images)} expected={sorted(expected)}",
+            )
+
+
 def init_container_names(manifests: list[dict]) -> list[str]:
     return [
         container.get("name")
@@ -1123,6 +1179,8 @@ def main(argv: list[str]) -> int:
     check_fresh_install(load_manifests(args.fresh_install_render), primary, checker)
     print(f"kubernetes floor: {args.chart_dir}\n")
     check_kube_floor(args.chart_dir, checker)
+    print(f"artifact hub images: {args.chart_dir}\n")
+    check_artifacthub_images(args.chart_dir, checker)
     return checker.report()
 
 
