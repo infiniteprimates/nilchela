@@ -49,7 +49,34 @@
 {{- $installScript := list "set -eu" "mise install" "mise --yes prune --tools" -}}
 {{- $sched := $v.scheduling | default dict -}}
 {{- $res := $v.resources | default dict -}}
-{{- $repo := $image.repository | default "ghcr.io/infiniteprimates/nilchela" -}}
+{{- /* Image identity. The schema enforces the per-variant rules on the merged
+       values before any template runs; they are repeated here for the render
+       that skips the schema (`helm template --skip-schema-validation`). One
+       rule, two layers: the schema message is what a deployer sees first. */ -}}
+{{- $variantRepos := dict
+      "basic" "ghcr.io/infiniteprimates/nilchela"
+      "enhanced" "ghcr.io/infiniteprimates/nilchela-enhanced" -}}
+{{- $variant := "basic" -}}
+{{- if hasKey $v "variant" -}}
+  {{- $variant = $v.variant -}}
+{{- end -}}
+{{- $repo := "" -}}
+{{- if eq $variant "custom" -}}
+  {{- $repo = $image.repository | default "" -}}
+  {{- if not $repo -}}
+    {{- fail "variant: custom requires a non-empty image.repository" -}}
+  {{- end -}}
+{{- else if hasKey $variantRepos $variant -}}
+  {{- if $image.repository -}}
+    {{- fail (printf "image.repository: must be empty under variant %q — the chart picks the repository; use variant: custom to set one" $variant) -}}
+  {{- end -}}
+  {{- if $image.tag -}}
+    {{- fail (printf "image.tag: must be empty under variant %q — the tag is .Chart.AppVersion; use variant: custom to pin a tag" $variant) -}}
+  {{- end -}}
+  {{- $repo = index $variantRepos $variant -}}
+{{- else -}}
+  {{- fail (printf "variant: %q is not one of: basic, enhanced, custom" $variant) -}}
+{{- end -}}
 {{- $tag := $image.tag | default .Chart.AppVersion -}}
 {{- $pull := $image.pullPolicy | default "IfNotPresent" -}}
 {{- $toolsSize := ($required.tools | default dict).size | default "10Gi" -}}

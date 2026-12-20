@@ -11,10 +11,28 @@
 # asserts the result.
 # =============================================================================
 
+# The image set this deployment runs.
+#
+#   basic     ghcr.io/infiniteprimates/nilchela — upstream ZeroClaw, thin image
+#   enhanced  ghcr.io/infiniteprimates/nilchela-enhanced — built in this repo
+#   custom    your own image.repository and image.tag
+#
+# basic and enhanced are the recommended, tested combinations: the chart owns
+# image identity. The repository follows `variant` and the tag is the chart's
+# appVersion, so `image.repository` and `image.tag` must stay empty — the schema
+# rejects a non-empty value under either variant at render.
+#
+# custom hands image identity to you: image.repository is required and
+# image.tag is free (empty still means appVersion). A custom image is outside
+# the tested pairing that basic and enhanced guarantee.
+variant: basic
+
 image:
-  repository: ghcr.io/infiniteprimates/nilchela
-  # Empty means .Chart.AppVersion — the image version this chart deploys.
-  # tests/chart_contract.py fails the build if the two drift.
+  # Read only under `variant: custom`; must be empty under basic/enhanced.
+  repository: ""
+  # Must be empty under basic/enhanced. Empty means .Chart.AppVersion — the
+  # image version this chart deploys; tests/chart_contract.py fails the build
+  # if the two drift.
   tag: ""
   pullPolicy: IfNotPresent
 
