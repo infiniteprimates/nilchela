@@ -6,7 +6,7 @@ single-replica StatefulSet with its volumes, its `mise.toml` ConfigMap, the
 ownership model the image expects, and a ClusterIP Service in front of the
 ZeroClaw gateway.
 
-- Chart version: `0.2.7` · App version: `0.1.10` (the image tag it deploys)
+- Chart version: `0.3.0` · App version: `0.1.10` (the image tag it deploys)
 - Requires Kubernetes `>= 1.31` (the render library's floor) and Helm 3.x
 
 Consume the published artifact — no clone, no `repo add`:
@@ -271,14 +271,53 @@ The prune runs even against an empty `tools` table. Declaring no tools means the
 volume should hold none; a missing pin is a state to converge on, not a reason for
 the chart to guess, and getting the toolchains back is an edit to `tools`.
 
+### Choosing the image: `variant`
+
+The chart ships two images, and `variant` names which one a deployment runs:
+
+| `variant` | Image | Tag |
+|---|---|---|
+| `basic` (default) | `ghcr.io/infiniteprimates/nilchela` | `.Chart.AppVersion` |
+| `enhanced` | `ghcr.io/infiniteprimates/nilchela-enhanced` | `.Chart.AppVersion` |
+| `custom` | `image.repository` (required) | `image.tag` (empty → `.Chart.AppVersion`) |
+
+`basic` and `enhanced` are the recommended, tested combinations: a chart release
+and its appVersion are paired with the image at that tag. The chart owns image
+identity there — switching the image is one line (`variant: enhanced`) — so
+`image.repository` and `image.tag` must stay **empty**. Setting either under a
+preset variant fails the render before any template runs: unset it, or switch to
+`custom`.
+
+`custom` hands image identity to you: `image.repository` is required,
+`image.tag` is free, and the chart makes no claim that the image matches its
+appVersion — you are outside the tested pairing. Pinning an older tag on a newer
+chart is a `custom` deployment:
+
+```yaml
+variant: custom
+image:
+  repository: ghcr.io/infiniteprimates/nilchela
+  tag: "0.1.9"
+```
+
+`image.pullPolicy` is free in every variant — it is not image identity.
+
+**Upgrading from 0.2.7 or earlier.** Those releases defaulted `image.repository`
+to the basic repository. The default is empty now: a values file that *names*
+`image.repository` or `image.tag` — even the old default — fails under
+`variant: basic`. Delete the key (the variant picks the repository), or keep it
+and set `variant: custom`. `helm rollback` is unaffected: it restores the older
+chart with its own appVersion.
+
 ### Overriding the rest
 
 The whole surface:
 
 ```yaml
+variant: basic                 # basic | enhanced | custom — see above
 image:
-  repository: ghcr.io/infiniteprimates/nilchela
-  tag: "0.1.10"               # empty means .Chart.AppVersion
+  repository: ""               # custom only; must be empty under basic/enhanced
+  tag: ""                      # empty means .Chart.AppVersion; custom only
   pullPolicy: IfNotPresent
 
 mise:                          # rendered into the chart's mise.toml
@@ -694,7 +733,7 @@ it. Both are avoided by this order:
    uid 65534, since the file is owner-only and the volume is already the agent's.
    If the backup is gone, the config is not recoverable from the cluster — a
    version 4 file cannot be downgraded byte-for-byte, only restored from that copy.
-3. `helm upgrade … --set image.tag=<old> --set upgrade.configMigrate.enabled=false`
+3. `helm upgrade … --set variant=custom --set image.repository=ghcr.io/infiniteprimates/nilchela --set image.tag=<old> --set upgrade.configMigrate.enabled=false`
    — or `helm rollback` to the 0.2.1 revision, which has neither the container
    nor the flag. The switch matters on this chart version because the container
    would otherwise re-migrate the restored v3 file back to v4 on start.

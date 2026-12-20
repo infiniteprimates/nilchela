@@ -20,9 +20,9 @@ templates:
 
 tests:
   # ---------------------------------------------------------------------------
-  # image
+  # variant -> image identity
   # ---------------------------------------------------------------------------
-  - it: defaults the image tag to the chart appVersion
+  - it: defaults to the basic variant at the chart appVersion
     documentSelector:
       path: kind
       value: StatefulSet
@@ -31,8 +31,21 @@ tests:
           path: spec.template.spec.containers[0].image
           value: ghcr.io/infiniteprimates/nilchela:0.1.10
 
-  - it: lets image.tag override the chart appVersion
+  - it: the enhanced variant selects the enhanced repository at appVersion
     set:
+      variant: enhanced
+    documentSelector:
+      path: kind
+      value: StatefulSet
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: ghcr.io/infiniteprimates/nilchela-enhanced:0.1.10
+
+  - it: the custom variant honours image.repository and image.tag
+    set:
+      variant: custom
+      image.repository: registry.example.com/own/nilchela
       image.tag: "1.2.3"
     documentSelector:
       path: kind
@@ -40,7 +53,25 @@ tests:
     asserts:
       - equal:
           path: spec.template.spec.containers[0].image
-          value: ghcr.io/infiniteprimates/nilchela:1.2.3
+          value: registry.example.com/own/nilchela:1.2.3
+
+  - it: the custom variant defaults an empty image.tag to the chart appVersion
+    set:
+      variant: custom
+      image.repository: registry.example.com/own/nilchela
+    documentSelector:
+      path: kind
+      value: StatefulSet
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: registry.example.com/own/nilchela:0.1.10
+
+  # The refusals live in tests/chart_contract.py (check_variants): the schema
+  # validates before a template runs, and helm-unittest fails the whole test on
+  # a schema violation rather than letting `failedTemplate` match it. The
+  # template repeats the same rules, so a render with
+  # `--skip-schema-validation` still refuses a misuse.
 
   - it: defaults the pull policy to IfNotPresent
     documentSelector:

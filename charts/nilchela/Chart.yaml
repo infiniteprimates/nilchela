@@ -8,8 +8,9 @@ type: application
 # Chart version — bump on any chart change (SemVer). Started at 0.0.0 to match
 # the image's own versioning, which also begins at v0.0.0. Pre-1.0, so a breaking
 # change to the values interface is a minor bump: 0.1.0 renamed `storage` to
-# `volumes.required` and added `volumes.extra`.
-version: 0.2.7
+# `volumes.required` and added `volumes.extra`; 0.3.0 added the `variant` enum
+# and froze `image.repository` / `image.tag` under the preset variants.
+version: 0.3.0
 
 # Application version — the nilchela IMAGE version this chart deploys by
 # default. An empty `image.tag` in values.yaml means this value;
@@ -56,8 +57,9 @@ annotations:
   # "Last security scan: Not scanned yet" for a month. Declaring the images here
   # is the documented alternative and replaces extraction from the render.
   #
-  # Both variants are listed because the chart can run either (image.repository
-  # today; the `basic | enhanced` enum lands in S2.2). The tags are appVersion —
+  # Both variants are listed because the chart can run either: `variant: basic`
+  # resolves the first, `variant: enhanced` the second. A `custom` image is the
+  # deployer's and outside this annotation's claim. The tags are appVersion —
   # a third copy of that number in the chart, so chart_contract.py asserts the
   # annotation matches appVersion for both images.
   artifacthub.io/images: |

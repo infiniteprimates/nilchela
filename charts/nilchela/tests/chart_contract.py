@@ -50,6 +50,7 @@ from __future__ import annotations
 import argparse
 import glob
 import hashlib
+import json
 import os
 import re
 import subprocess
@@ -66,6 +67,12 @@ CONFIG_PATH = "/config"
 CACHE_PATH = "/cache"
 DATA_PATH = "/zeroclaw-data"
 GATEWAY_PORT = 42617
+
+# The repositories the two preset variants resolve to (templates/_translate.tpl,
+# values.schema.json). Stated here as the *expected* values — the contract is an
+# independent assertion, not a copy of the template's dict.
+BASIC_REPO = "ghcr.io/infiniteprimates/nilchela"
+ENHANCED_REPO = "ghcr.io/infiniteprimates/nilchela-enhanced"
 
 # The three files Apache-2.0 §4 obliges us to hand to anyone who receives the
 # packaged chart. They exist twice on purpose: once at the repo root (where a
@@ -932,12 +939,9 @@ def check_artifacthub_images(chart_dir: str, checker: Checker) -> None:
     with open(f"{chart_dir}/Chart.yaml", encoding="utf-8") as handle:
         meta = yaml.safe_load(handle) or {}
     app_version = str(meta.get("appVersion"))
-    with open(f"{chart_dir}/values.yaml", encoding="utf-8") as handle:
-        values = yaml.safe_load(handle) or {}
-    basic_repo = str((values.get("image") or {}).get("repository"))
     expected = {
-        f"{basic_repo}:{app_version}",
-        f"{basic_repo}-enhanced:{app_version}",
+        f"{BASIC_REPO}:{app_version}",
+        f"{ENHANCED_REPO}:{app_version}",
     }
     raw = (meta.get("annotations") or {}).get("artifacthub.io/images")
     checker.check("Chart.yaml declares artifacthub.io/images", bool(raw))
@@ -965,6 +969,133 @@ def check_artifacthub_images(chart_dir: str, checker: Checker) -> None:
                 images == expected,
                 f"declared={sorted(images)} expected={sorted(expected)}",
             )
+
+
+def check_variants(chart_dir: str, release_name: str, checker: Checker) -> None:
+    """The `variant` enum: the preset variants resolve the tested image, custom
+    honours the deployer's repository and tag, and every misuse is refused.
+
+    Rendered here with `helm template` rather than taken as another argument --
+    the same reason `check_tool_shapes` renders its own: an extra required render
+    means editing `.github/workflows/`, which agents cannot push. The refusal
+    checks are Helm's own values-schema layer: helm-unittest validates the schema
+    before a template runs, so "this render must fail" cannot be asserted there.
+    The template repeats the rules for `--skip-schema-validation`; the schema is
+    the layer a deployer hits first.
+    """
+    with open(f"{chart_dir}/Chart.yaml", encoding="utf-8") as handle:
+        app_version = str((yaml.safe_load(handle) or {}).get("appVersion"))
+    with open(f"{chart_dir}/values.yaml", encoding="utf-8") as handle:
+        defaults = yaml.safe_load(handle) or {}
+    with open(f"{chart_dir}/values.schema.json", encoding="utf-8") as handle:
+        schema = json.load(handle) or {}
+
+    checker.check(
+        "values.yaml defaults variant to basic",
+        defaults.get("variant") == "basic",
+        f"variant={defaults.get('variant')!r}",
+    )
+    image_defaults = defaults.get("image") or {}
+    checker.check(
+        "the default image.repository and image.tag are empty "
+        "(the preset variants own image identity)",
+        image_defaults.get("repository") == "" and image_defaults.get("tag") == "",
+        f"repository={image_defaults.get('repository')!r} "
+        f"tag={image_defaults.get('tag')!r}",
+    )
+    enum = ((schema.get("properties") or {}).get("variant") or {}).get("enum")
+    checker.check(
+        "values.schema.json declares the variant enum basic | enhanced | custom",
+        enum == ["basic", "enhanced", "custom"],
+        f"enum={enum!r}",
+    )
+
+    def render(*args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["helm", "template", release_name, chart_dir, *args],
+            capture_output=True,
+            text=True,
+        )
+
+    def main_container(result: subprocess.CompletedProcess[str]) -> dict | None:
+        if result.returncode != 0:
+            return None
+        manifests = [doc for doc in yaml.safe_load_all(result.stdout) if doc]
+        statefulsets = by_kind(manifests, "StatefulSet")
+        if len(statefulsets) != 1:
+            return None
+        pod_spec = spec_of(statefulsets[0]).get("template", {}).get("spec") or {}
+        return container(pod_spec, "main")
+
+    # -- the three roads, rendered.
+    default = main_container(render())
+    checker.check(
+        "default render: the basic variant resolves the basic repository at appVersion",
+        (default or {}).get("image") == f"{BASIC_REPO}:{app_version}",
+        f"got {(default or {}).get('image')!r}",
+    )
+    enhanced = main_container(render("--set", "variant=enhanced"))
+    checker.check(
+        "variant: enhanced resolves the enhanced repository at appVersion",
+        (enhanced or {}).get("image") == f"{ENHANCED_REPO}:{app_version}",
+        f"got {(enhanced or {}).get('image')!r}",
+    )
+    custom = main_container(
+        render(
+            "--set", "variant=custom",
+            "--set", "image.repository=registry.example.com/own/nilchela",
+            "--set", "image.tag=1.2.3",
+            "--set", "image.pullPolicy=Always",
+        )
+    )
+    checker.check(
+        "variant: custom honours image.repository and image.tag",
+        (custom or {}).get("image") == "registry.example.com/own/nilchela:1.2.3",
+        f"got {(custom or {}).get('image')!r}",
+    )
+    checker.check(
+        "variant: custom leaves image.pullPolicy free",
+        (custom or {}).get("imagePullPolicy") == "Always",
+        f"got {(custom or {}).get('imagePullPolicy')!r}",
+    )
+    custom_default_tag = main_container(
+        render(
+            "--set", "variant=custom",
+            "--set", "image.repository=registry.example.com/own/nilchela",
+        )
+    )
+    checker.check(
+        "variant: custom with an empty image.tag defaults to appVersion",
+        (custom_default_tag or {}).get("image")
+        == f"registry.example.com/own/nilchela:{app_version}",
+        f"got {(custom_default_tag or {}).get('image')!r}",
+    )
+
+    # -- every misuse must fail at render, before anything is applied.
+    refusals = (
+        ("an unknown variant", ("--set", "variant=enterprise")),
+        (
+            "a repository override under basic",
+            ("--set", "image.repository=registry.example.com/own/nilchela"),
+        ),
+        ("a tag override under basic", ("--set", "image.tag=1.2.3")),
+        (
+            "a repository override under enhanced",
+            ("--set", "variant=enhanced", "--set", f"image.repository={BASIC_REPO}"),
+        ),
+        (
+            "a tag override under enhanced",
+            ("--set", "variant=enhanced", "--set", "image.tag=1.2.3"),
+        ),
+        ("custom without a repository", ("--set", "variant=custom")),
+    )
+    for label, args in refusals:
+        result = render(*args)
+        checker.check(
+            f"render refuses {label}",
+            result.returncode != 0,
+            "the render succeeded (expected a refusal)",
+        )
 
 
 def init_container_names(manifests: list[dict]) -> list[str]:
@@ -1181,6 +1312,8 @@ def main(argv: list[str]) -> int:
     check_kube_floor(args.chart_dir, checker)
     print(f"artifact hub images: {args.chart_dir}\n")
     check_artifacthub_images(args.chart_dir, checker)
+    print(f"variant: {args.chart_dir}\n")
+    check_variants(args.chart_dir, args.release_name, checker)
     return checker.report()
 
 

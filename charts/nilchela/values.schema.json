@@ -9,11 +9,16 @@
       "type": "object",
       "description": "SPIKE FIX: Helm injects the library dependency's values under this key before schema validation. It is NOT part of the user surface — the translation never reads it. Present only so additionalProperties:false does not reject Helm's own bookkeeping."
     },
+    "variant": {
+      "type": "string",
+      "enum": ["basic", "enhanced", "custom"],
+      "description": "The image set this deployment runs. `basic` and `enhanced` are the recommended, tested combinations: the chart owns image identity — the repository follows `variant` and the tag is appVersion — so image.repository and image.tag must be empty (the `allOf` below). `custom` hands both to the deployer: image.repository is required and image.tag is free (empty still means appVersion)."
+    },
     "image": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "repository": { "type": "string", "minLength": 1 },
+        "repository": { "type": "string" },
         "tag": { "type": "string" },
         "pullPolicy": { "type": "string", "enum": ["Always", "IfNotPresent", "Never"] }
       }
@@ -121,6 +126,34 @@
       }
     }
   },
+  "allOf": [
+    {
+      "if": {
+        "properties": { "variant": { "const": "custom" } },
+        "required": ["variant"]
+      },
+      "then": {
+        "properties": {
+          "image": {
+            "required": ["repository"],
+            "properties": {
+              "repository": { "minLength": 1 }
+            }
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "image": {
+            "properties": {
+              "repository": { "const": "" },
+              "tag": { "const": "" }
+            }
+          }
+        }
+      }
+    }
+  ],
   "definitions": {
     "probe": {
       "type": "object",
