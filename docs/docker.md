@@ -168,6 +168,12 @@ The enhanced leg:
   merge job's metadata step sets `DOCKER_METADATA_ANNOTATIONS_LEVELS: index`
   (the action's default level is `manifest`) and the merge step passes the
   level-prefixed lines to `imagetools create` unchanged.
+- **Resolved base digest** — the runtime base is the floating
+  `debian:trixie-slim` tag (no digest pin in the Dockerfile). A `resolve` job
+  resolves its current index digest once per run and both architecture legs
+  build with `ZEROCLAW_BASE_RUNTIME=debian:trixie-slim@sha256:<digest>`. The
+  image labels record what was used: `org.opencontainers.image.base.name`
+  (the digest-pinned reference) and `org.opencontainers.image.base.digest`.
 - **SBOM + provenance** — BuildKit attaches an SBOM and SLSA provenance
   attestation to each per-arch image (`sbom: true`, `provenance: mode=max`).
 - **Signing** — the merge job signs the merged index keyless with cosign
@@ -354,7 +360,8 @@ balloon with disposable registries.
 The **basic** image is published to **GitHub Container Registry**
 (`ghcr.io/infiniteprimates/nilchela`) by
 [`.github/workflows/nilchela-container-build-publish.yaml`](../.github/workflows/nilchela-container-build-publish.yaml),
-which runs **on `v*` git tags only**. The same run builds the **enhanced**
+which runs on `v*` git tags — a tag push, or a dispatch at a tag ref (the
+weekly scheduler's route, below). The same run builds the **enhanced**
 image (`ghcr.io/infiniteprimates/nilchela-enhanced`) with the same tag set and
 the same gates; every leg of both images must pass before the merge job runs,
 so either both images publish or neither does:
@@ -378,6 +385,15 @@ so either both images publish or neither does:
   the same signed index as the release tags.
 - **Release notes** — the `release` job records both index digests in the
   GitHub release for the tag.
+- **Weekly rebuild** —
+  [`nilchela-weekly-rebuild.yaml`](../.github/workflows/nilchela-weekly-rebuild.yaml)
+  runs every Monday 06:00 UTC: it cuts the next patch-level `v*` tag at main
+  HEAD and dispatches the build-publish workflow at that tag ref (a
+  `GITHUB_TOKEN`-pushed tag starts no workflow run, so the scheduler
+  dispatches). Both Dockerfiles `apt-get upgrade` their base at build time and
+  the enhanced image resolves the current `debian:trixie-slim` digest once per
+  run, so the weekly tag keeps both images current. Manual dispatch stays
+  available for urgent bumps.
 - **Auto-created** — GHCR creates the package on first push, and defaults it to
   **private**. Set its visibility to "public" in the GHCR package settings, or
   nobody outside the org can pull it.
@@ -388,7 +404,8 @@ so either both images publish or neither does:
   ([`nilchela-container-pr.yaml`](../.github/workflows/nilchela-container-pr.yaml)),
   which is the check to mark required in branch protection.
 
-To publish: push a `v*` tag. Pushing to `main` does not publish an image.
+To publish: push a `v*` tag, or dispatch the build-publish workflow at a tag
+ref. Pushing to `main` does not publish an image.
 
 Verify the signature:
 
