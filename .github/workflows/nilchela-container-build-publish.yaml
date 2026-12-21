@@ -96,8 +96,13 @@ jobs:
         with:
           images: ${{ env.REGISTRY }}/${{ env.BASIC_IMAGE }}
           # The action emits org.opencontainers.image.description as an empty
-          # label while the repository has no description — override it.
+          # label while the repository has no description — override it. It
+          # also derives org.opencontainers.image.title from the GitHub
+          # repository name (`nilchela`) for every image built from this repo,
+          # so both images would get the same title; set it explicitly, in
+          # step with the index annotation the merge job applies.
           labels: |
+            org.opencontainers.image.title=Nilchela
             org.opencontainers.image.description=A thin, opinionated ZeroClaw dev image that installs mise-managed toolchains at runtime instead of baking them into the image.
 
       - name: Build and push the basic image by digest (native ${{ matrix.arch }})
@@ -238,8 +243,11 @@ jobs:
         with:
           images: ${{ env.REGISTRY }}/${{ env.ENHANCED_IMAGE }}
           # The action emits org.opencontainers.image.description as an empty
-          # label while the repository has no description — override it.
+          # label while the repository has no description — override it. The
+          # title comes from the GitHub repository name too, so the enhanced
+          # image overrides it with its own (see the basic build step).
           labels: |
+            org.opencontainers.image.title=Nilchela (Enhanced)
             org.opencontainers.image.description=Full ZeroClaw dev image: Debian trixie runtime with sandbox-landlock, mise-managed toolchains installed at runtime.
 
       - name: Build the upstream binaries stage (native ${{ matrix.arch }})
@@ -392,10 +400,14 @@ jobs:
           # labels. The action's annotations output carries the
           # org.opencontainers.image.* set — including the two fields Artifact
           # Hub requires, created and description — plus the two Artifact Hub
-          # keys. The repository description is empty, so override it here.
+          # keys. The repository description is empty, so override it here; the
+          # title is derived from the GitHub repository name (shared by both
+          # images), so override it per image too — Artifact Hub uses this
+          # annotation as the package's display name.
           annotations: |
             io.artifacthub.package.readme-url=https://raw.githubusercontent.com/infiniteprimates/nilchela/main/README.md
             io.artifacthub.package.logo-url=https://raw.githubusercontent.com/infiniteprimates/nilchela/main/docs/assets/nilchela-logo.svg
+            org.opencontainers.image.title=Nilchela
             org.opencontainers.image.description=A thin, opinionated ZeroClaw dev image that installs mise-managed toolchains at runtime instead of baking them into the image.
         env:
           # The annotations output is level-prefixed and its default level is
@@ -427,6 +439,7 @@ jobs:
           annotations: |
             io.artifacthub.package.readme-url=https://raw.githubusercontent.com/infiniteprimates/nilchela/main/README.md
             io.artifacthub.package.logo-url=https://raw.githubusercontent.com/infiniteprimates/nilchela/main/docs/assets/nilchela-logo.svg
+            org.opencontainers.image.title=Nilchela (Enhanced)
             org.opencontainers.image.description=Full ZeroClaw dev image: Debian trixie runtime with sandbox-landlock, mise-managed toolchains installed at runtime.
         env:
           DOCKER_METADATA_ANNOTATIONS_LEVELS: index

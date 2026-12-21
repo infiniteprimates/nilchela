@@ -62,7 +62,7 @@ Both variants ship the same nilchela runtime layer (`mise` + the apt tool set, `
 | | `nilchela` (basic) | `nilchela-enhanced` |
 |---|---|---|
 | Registry | `ghcr.io/infiniteprimates/nilchela` | `ghcr.io/infiniteprimates/nilchela-enhanced` |
-| ZeroClaw from | the official `ghcr.io/zeroclaw-labs/zeroclaw:v0.9.1-debian` base image | **source**, built in this repo at the upstream commit pinned in [`docker/enhanced/pin.json`](docker/enhanced/pin.json) |
+| ZeroClaw from | the official `ghcr.io/zeroclaw-labs/zeroclaw` `-debian` base image (version: `ZEROCLAW_VERSION` in [`docker/basic/Dockerfile`](docker/basic/Dockerfile)) | **source**, built in this repo at the upstream commit pinned in [`docker/enhanced/pin.json`](docker/enhanced/pin.json) |
 | Feature set | upstream's official `dist` set | `dist` **+ 3**: `sandbox-landlock`, `observability-otel`, `webauthn` |
 | Runtime OS | Debian bookworm (upstream's base) | Debian **trixie** |
 | Build | one `docker build` | two steps: upstream's tree + [`enhanced.patch`](docker/enhanced/enhanced.patch) → binaries, then [`docker/enhanced/Dockerfile`](docker/enhanced/Dockerfile) |
@@ -77,6 +77,8 @@ Both variants ship the same nilchela runtime layer (`mise` + the apt tool set, `
 **Choose `basic`** when you want to follow the official published image exactly: the same binary upstream publishes, no from-source compile, and the base is bumped with a single `ARG ZEROCLAW_VERSION`.
 
 **Drop-in at the contract level — not identical.** Both variants present the same runtime contract: entrypoint `mise exec -- /usr/local/bin/zeroclaw` with CMD `daemon`, port `42617`, `/zeroclaw-data`, uid/gid `65534:65534`, and the same `zeroclaw status --format=exit-code` healthcheck. What differs is the userland (trixie vs bookworm) and the compiled feature set (a strict superset of `dist`).
+
+**Version pairing.** One repo `v*` tag publishes both images at that tag — `nilchela:<tag>` and `nilchela-enhanced:<tag>` — so the variants share a version and cannot drift apart. The upstream ZeroClaw version is a separate number: `zeroclaw --version` inside the image reports it along with the commit it was built from; the basic image's `org.opencontainers.image.base.name` label carries its `-debian` base tag, and the enhanced pin lives in [`docker/enhanced/pin.json`](docker/enhanced/pin.json). The Helm chart's `appVersion` is the image tag its preset variants deploy.
 
 Build instructions, the pin/rebase flow, and publishing for the enhanced variant: [`docs/docker.md` → The enhanced image](docs/docker.md#the-enhanced-image-nilchela-enhanced).
 
@@ -153,7 +155,7 @@ cosign verify ghcr.io/infiniteprimates/nilchela:<version> \
   --certificate-identity-regexp '^https://github\.com/infiniteprimates/nilchela/\.github/workflows/nilchela-container-build-publish\.yaml@refs/tags/'
 ```
 
-**The enhanced image** (`ghcr.io/infiniteprimates/nilchela-enhanced`) releases on the same `v*` git-tag flow and the same tag set — the upstream ZeroClaw version is recorded in its OCI labels, not in the tag. See [`docs/docker.md` → Publish the enhanced image](docs/docker.md#publish-the-enhanced-image).
+**The enhanced image** (`ghcr.io/infiniteprimates/nilchela-enhanced`) releases on the same `v*` git-tag flow and the same tag set — one `v*` tag publishes both images together, so a tag always names both variants. The upstream ZeroClaw version is not in the tag: `zeroclaw --version` inside the image names it (with the pinned commit). See [`docs/docker.md` → Publish the enhanced image](docs/docker.md#publish-the-enhanced-image).
 
 **The chart** goes to the same registry as an OCI artifact (`ghcr.io/infiniteprimates/charts/nilchela`) **on every push to `main`**, by [`.github/workflows/nilchela-chart-publish.yaml`](.github/workflows/nilchela-chart-publish.yaml). The event is not the trigger — the version is: the workflow reads `version:` from `charts/nilchela/Chart.yaml`, probes the registry, and publishes only if that version is absent. So a chart release is a version bump, a merge that does not bump it is a no-op, and a published version is immutable. Each publish creates the annotated tag `chart-v<version>` on the merge commit it came from, and signs the published OCI manifest digest keyless with cosign — the same Fulcio/Rekor flow the images use, verified in the same run:
 

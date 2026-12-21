@@ -6,8 +6,9 @@ single-replica StatefulSet with its volumes, its `mise.toml` ConfigMap, the
 ownership model the image expects, and a ClusterIP Service in front of the
 ZeroClaw gateway.
 
-- Chart version: `0.3.0` · App version: `0.1.10` (the image tag it deploys)
 - Requires Kubernetes `>= 1.31` (the render library's floor) and Helm 3.x
+- `version` (the chart) and `appVersion` (the image tag both preset variants
+  deploy) live in [`Chart.yaml`](Chart.yaml)
 
 Consume the published artifact — no clone, no `repo add`:
 
@@ -282,7 +283,9 @@ The chart ships two images, and `variant` names which one a deployment runs:
 | `custom` | `image.repository` (required) | `image.tag` (empty → `.Chart.AppVersion`) |
 
 `basic` and `enhanced` are the recommended, tested combinations: a chart release
-and its appVersion are paired with the image at that tag. The chart owns image
+and its appVersion are paired with the image at that tag. Both preset variants
+take that same tag — one repo `v*` release tag publishes `nilchela:<tag>` and
+`nilchela-enhanced:<tag>` together. The chart owns image
 identity there — switching the image is one line (`variant: enhanced`) — so
 `image.repository` and `image.tag` must stay **empty**. Setting either under a
 preset variant fails the render before any template runs: unset it, or switch to
@@ -712,7 +715,7 @@ it. Both are avoided by this order:
      securityContext: { runAsUser: 65534, runAsGroup: 65534, runAsNonRoot: true }
      containers:
        - name: restore
-         image: ghcr.io/infiniteprimates/nilchela:0.1.10
+         image: ghcr.io/infiniteprimates/nilchela:<version>   # any published tag
          command: ["cp", "-p",
                    "/zeroclaw-data/.zeroclaw/config.toml.backup",
                    "/zeroclaw-data/.zeroclaw/config.toml"]
