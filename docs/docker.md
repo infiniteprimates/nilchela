@@ -160,6 +160,8 @@ The enhanced leg:
   is tagged if a leg fails.
 - **Trivy gate** — a leg fails on any *fixable* CRITICAL or HIGH
   (`--ignore-unfixed`): an unfixable base CVE must not block every build.
+  Unfixable CRITICAL/HIGH findings are recorded in the standing **Trivy triage
+  record** issue and are never blockers (see [Publishing](#publishing)).
 - **Merge** — `docker buildx imagetools create` combines the two per-arch
   digests into one index and applies the tag set above. The index carries the
   OCI annotations Artifact Hub reads — the `org.opencontainers.image.*` set
@@ -378,6 +380,12 @@ so either both images publish or neither does:
   Trivy gate (CRITICAL/HIGH, `--ignore-unfixed`) scans each architecture and
   fails the run before any tag is applied. Severity totals are recorded in the
   run summary on every build.
+- **Triage record** — unfixable CRITICAL/HIGH findings never block a build.
+  The `triage` job folds the four per-leg Trivy reports into one standing
+  issue, *Trivy triage record — unfixable CRITICAL/HIGH findings*: the
+  unfixable findings by package plus a trend of severity totals across runs.
+  It updates even on runs the gate failed, so the record shows what stopped
+  the build.
 - **SBOM + provenance** — BuildKit attaches an SBOM and SLSA provenance
   attestation to each per-arch image (`sbom: true`, `provenance: mode=max`).
 - **Signing** — the merge job signs each merged index keyless with cosign
