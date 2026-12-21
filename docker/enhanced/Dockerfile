@@ -28,10 +28,13 @@
 # the header).
 ARG BIN=zc-bin:local
 
-# Runtime base: debian:trixie-slim, digest-pinned (S0.5 memo §8.2 — the OCI
-# index digest, so one pin covers amd64 and arm64). Declared before the first
-# FROM: only pre-FROM ARGs are visible to a FROM.
-ARG ZEROCLAW_BASE_RUNTIME=debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+# Runtime base: debian:trixie-slim — the floating tag (S3.1), not a digest
+# pin. CI resolves the current OCI index digest once per run (imagetools
+# inspect) and passes the pinned ref through this ARG to both architecture
+# legs, so one run builds on one base; the image labels record the digest
+# actually used. Declared before the first FROM: only pre-FROM ARGs are
+# visible to a FROM.
+ARG ZEROCLAW_BASE_RUNTIME=debian:trixie-slim
 
 FROM ${BIN} AS binaries
 
@@ -42,6 +45,10 @@ FROM ${ZEROCLAW_BASE_RUNTIME} AS runtime
 ARG ZEROCLAW_BASE_RUNTIME
 
 # ---- Provenance labels ------------------------------------------------------
+# base.name is the runtime base reference — CI passes it digest-pinned (the
+# run's resolved digest), so it names the exact base the image was built on.
+# The build workflow also sets org.opencontainers.image.base.digest from the
+# same resolve step.
 LABEL org.opencontainers.image.title="nilchela-enhanced" \
       org.opencontainers.image.description="Full ZeroClaw dev image: Debian trixie runtime with sandbox-landlock, mise-managed toolchains installed at runtime." \
       org.opencontainers.image.source="https://github.com/infiniteprimates/nilchela" \
@@ -71,12 +78,13 @@ COPY LICENSE-MIT LICENSE-APACHE NOTICE /usr/share/doc/nilchela/
 # The ca-certificates assertion is upstream's: fail the build if the runtime's
 # ca-certificates is older than the fix level.
 #
-# `apt-get upgrade` before the install is not optional: the base is a
-# digest-pinned snapshot, and the Trivy gate fails every fixable HIGH/CRITICAL
-# finding (S3.2). v0.1.4's first tag run failed the gate on three such fixes —
-# libzstd1 (CVE-2026-124851) and passwd/login.defs (CVE-2026-150246), fixed in
-# +deb13u1 — which `apt-get install` never pulled because the packages are
-# already present in the base image.
+# `apt-get upgrade` before the install is not optional: the base image's
+# packages are only as new as its build (a digest is a snapshot; the floating
+# tag is whatever Debian last pushed), and the Trivy gate fails every fixable
+# HIGH/CRITICAL finding (S3.2). v0.1.4's first tag run failed the gate on
+# three such fixes — libzstd1 (CVE-2026-124851) and passwd/login.defs
+# (CVE-2026-150246), fixed in +deb13u1 — which `apt-get install` never pulled
+# because the packages are already present in the base image.
 RUN apt-get update \
     && apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends \

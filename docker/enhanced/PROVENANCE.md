@@ -48,11 +48,23 @@ The build is two steps:
 2. this repo's `docker/enhanced/Dockerfile`, with the `binaries` stage image
    passed in: `docker build --build-arg BIN=zc-bin:<arch> -f
    docker/enhanced/Dockerfile .` — it starts from `ZEROCLAW_BASE_RUNTIME`
-   (Debian trixie slim, digest-pinned in that Dockerfile's ARG default) and
-   adds the nilchela layer: apt tooling, mise, the `mise exec` entrypoint.
+   (Debian trixie slim, the floating tag by default) and adds the nilchela
+   layer: apt tooling, mise, the `mise exec` entrypoint.
 
 A runtime-only change (apt package, mise version) re-runs only step 2 — no
 Rust is rebuilt.
+
+## The runtime base
+
+The runtime base is `debian:trixie-slim` and is not digest-pinned here. The
+build-publish workflow resolves the current OCI index digest once per run
+(`docker buildx imagetools inspect debian:trixie-slim`) and passes
+`ZEROCLAW_BASE_RUNTIME=debian:trixie-slim@sha256:…` to both architecture legs,
+so one run builds both on the same base even if Debian publishes mid-run. The
+digest actually used is recorded on the image: `org.opencontainers.image.base.name`
+carries the digest-pinned reference, and `org.opencontainers.image.base.digest`
+the digest. A local build uses the Dockerfile default (the tag) and takes
+whichever trixie-slim is current then.
 
 ## Cargo features
 

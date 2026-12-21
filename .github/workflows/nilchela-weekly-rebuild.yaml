@@ -1,0 +1,86 @@
+# Weekly rebuild of both nilchela images (S3.1).
+#
+# On a weekly schedule, cuts the next patch-level `v*` tag at main HEAD and
+# dispatches nilchela-container-build-publish.yaml at that tag ref. One tag
+# builds, gates, signs and publishes both images (S2.1). Both Dockerfiles
+# `apt-get upgrade` their base at build time and the enhanced image resolves
+# the current debian:trixie-slim digest once per run, so the weekly tag is
+# what keeps both images current.
+#
+# Why a dispatch rather than letting the tag push start the build: a push made
+# with GITHUB_TOKEN starts no workflow run (GitHub suppresses recursive runs).
+# workflow_dispatch is the documented exception, so no App/PAT credential is
+# needed.
+#
+# HUMAN-COMMITTED BY DESIGN. The GitHub App has no `workflows` permission, so
+# an agent cannot create or update this file.
+name: Nilchela Weekly Rebuild
+
+on:
+  schedule:
+    # Weekly: Monday 06:00 UTC (Sunday 22:00 America/Los_Angeles).
+    - cron: "0 6 * * 1"
+  # Manual run, for an urgent bump or a re-dispatch after a bad base image.
+  workflow_dispatch:
+
+# Serialise: two runs must not compute the same next tag, and a run that is
+# creating the tag must not be cancelled.
+concurrency:
+  group: nilchela-weekly-rebuild
+  cancel-in-progress: false
+
+permissions:
+  contents: write   # create the tag at main HEAD
+  actions: write    # dispatch the build-publish workflow
+
+jobs:
+  tag-and-dispatch:
+    name: Cut the next patch tag and dispatch the build
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    env:
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Compute the next patch tag
+        id: next
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # Highest existing release tag (vX.Y.Z only — chart-v... tags exist
+          # too); bump its patch component.
+          latest="$(gh api --paginate 'repos/${{ github.repository }}/tags?per_page=100' \
+            --jq '.[].name' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1 || true)"
+          if [ -z "${latest}" ]; then
+            echo "::error::no vX.Y.Z tag found — cannot compute the next patch tag"
+            exit 1
+          fi
+          major="${latest%%.*}"
+          rest="${latest#*.}"
+          minor="${rest%%.*}"
+          patch="${rest#*.}"
+          next="${major}.${minor}.$((10#${patch} + 1))"
+          echo "latest=${latest}" >> "${GITHUB_OUTPUT}"
+          echo "next=${next}" >> "${GITHUB_OUTPUT}"
+          echo "${latest} -> ${next}"
+
+      - name: Create the tag at main HEAD
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha="$(gh api 'repos/${{ github.repository }}/git/ref/heads/main' --jq .object.sha)"
+          gh api --method POST 'repos/${{ github.repository }}/git/refs' \
+            -f ref="refs/tags/${{ steps.next.outputs.next }}" \
+            -f sha="${sha}" > /dev/null
+          echo "created tag ${{ steps.next.outputs.next }} at ${sha}"
+
+      - name: Dispatch the build-publish workflow at the new tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh workflow run nilchela-container-build-publish.yaml \
+            --repo '${{ github.repository }}' \
+            --ref '${{ steps.next.outputs.next }}'
+          echo "dispatched nilchela-container-build-publish.yaml at ${{ steps.next.outputs.next }}"
