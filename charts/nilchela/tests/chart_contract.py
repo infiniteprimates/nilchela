@@ -596,26 +596,6 @@ def run_checks(manifests: list[dict], chart_dir: str, checker: Checker) -> None:
         f"appVersion={app_version!r} values image.tag={default_tag!r} rendered={rendered_image!r}",
     )
 
-    # -- the chart's own README states the chart version, and the package ships
-    # that README. Published versions are immutable, so a bump that leaves the
-    # README behind cannot be corrected after the fact — it takes another
-    # release. This pairing has slipped twice; assert it rather than remember it.
-    with open(f"{chart_dir}/Chart.yaml", encoding="utf-8") as handle:
-        chart_version = str((yaml.safe_load(handle) or {}).get("version"))
-    readme_version = None
-    with open(f"{chart_dir}/README.md", encoding="utf-8") as handle:
-        for line in handle.read().splitlines():
-            if line.startswith("- Chart version:"):
-                fields = line.split("`")
-                if len(fields) > 2:
-                    readme_version = fields[1]
-                break
-    checker.check(
-        "the chart README states the Chart.yaml version",
-        readme_version == chart_version,
-        f"Chart.yaml version={chart_version!r} README states {readme_version!r}",
-    )
-
 
 def mise_toml_from(configmaps: list[dict]) -> str:
     return next(

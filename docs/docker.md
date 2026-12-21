@@ -16,13 +16,14 @@ docker build \
   .
 ```
 
-Override the base or `mise` version via build args:
+Override the base or `mise` version via build args — the defaults are the `ARG`
+lines in [`docker/basic/Dockerfile`](../docker/basic/Dockerfile):
 
 ```bash
 docker build \
   -f docker/basic/Dockerfile \
-  --build-arg ZEROCLAW_VERSION=0.9.1 \
-  --build-arg MISE_VERSION=v2026.9.3 \
+  --build-arg ZEROCLAW_VERSION=<zeroclaw-version> \
+  --build-arg MISE_VERSION=<mise-release> \
   -t nilchela:dev \
   .
 ```
@@ -142,7 +143,9 @@ git-tag flow, the same workflow, and the same tag set as the basic image —
 `<semver>`, `<major>.<minor>`, `sha-<commit>`, `latest`, multi-arch — and in
 the same run: one `v*` tag builds both images and the merge job publishes both
 indexes together, so either both land or neither does. The upstream ZeroClaw
-version is not in the tag: it is recorded in the image's OCI labels.
+version is not in the tag: `zeroclaw --version` inside the image reports it and
+the pinned commit, and the pin is in
+[`docker/enhanced/pin.json`](../docker/enhanced/pin.json) at that tag.
 
 The workflow is
 [`.github/workflows/nilchela-container-build-publish.yaml`](../.github/workflows/nilchela-container-build-publish.yaml)
