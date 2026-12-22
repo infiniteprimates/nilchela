@@ -135,9 +135,18 @@ def tag_title_prefix(tag: str) -> str:
 
 
 def existing_issue(repo: str, tag: str) -> dict | None:
-    """An issue (open OR closed) already filed for this release, if any."""
+    """An issue (open OR closed) already filed for this release, if any.
+
+    Narrowed server-side with the issues search (`in:title` phrase) so the
+    call does not list the whole tracker; the exact title-prefix check below
+    is what decides. The search index tokenises the title (`v0.9.2` is the
+    tokens `v0 9 2`, so it does not match `v0.9.20`) and can lag a
+    just-created issue by a few seconds — hence the workflow's concurrency
+    group and the exact match, not the search alone, carry idempotency.
+    """
     out = gh(
-        "issue", "list", "--repo", repo, "--state", "all", "--limit", "1000",
+        "issue", "list", "--repo", repo, "--state", "all", "--limit", "100",
+        "--search", f'in:title "{TITLE_PREFIX} {tag}"',
         "--json", "number,title,state,url",
     )
     prefix = tag_title_prefix(tag)
