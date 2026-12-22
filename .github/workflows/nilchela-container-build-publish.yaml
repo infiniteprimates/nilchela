@@ -14,6 +14,9 @@
 #   - a fixable-only Trivy gate on each leg (CRITICAL/HIGH, --ignore-unfixed):
 #     an unfixable base CVE must not block every build (policy: S3.2). The gate
 #     lives in .github/actions/trivy-gate so both images run the same code.
+#   - a `triage` job folds the four legs' Trivy JSON reports into one standing
+#     issue — the Trivy triage record: the unfixable CRITICAL/HIGH findings,
+#     recorded not blocked, plus a totals trend across runs (policy: S3.2).
 #   - the `merge` job creates both multi-arch indexes, applies the tag set and
 #     the index annotations (Artifact Hub reads a multi-arch image's metadata
 #     from the index annotations), signs each index keyless with cosign and
@@ -164,7 +167,17 @@ jobs:
           image-ref: ${{ env.REGISTRY }}/${{ env.BASIC_IMAGE }}@${{ steps.build.outputs.digest }}
           platform: ${{ matrix.platform }}
           heading: "nilchela — basic"
-          report: trivy-${{ matrix.arch }}.json
+          report: trivy-basic-${{ matrix.arch }}.json
+
+      - name: Upload the Trivy report
+        # `if: always()`: the triage job still records what the scan saw when
+        # the gate above failed the leg.
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: trivy-basic-${{ matrix.arch }}
+          path: trivy-basic-${{ matrix.arch }}.json
+          if-no-files-found: ignore
 
       - name: Upload the pushed digest
         run: |
@@ -352,7 +365,17 @@ jobs:
         with:
           image-ref: ${{ env.REGISTRY }}/${{ env.ENHANCED_IMAGE }}@${{ steps.build.outputs.digest }}
           platform: ${{ matrix.platform }}
-          report: trivy-${{ matrix.arch }}.json
+          report: trivy-enhanced-${{ matrix.arch }}.json
+
+      - name: Upload the Trivy report
+        # `if: always()`: the triage job still records what the scan saw when
+        # the gate above failed the leg.
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: trivy-enhanced-${{ matrix.arch }}
+          path: trivy-enhanced-${{ matrix.arch }}.json
+          if-no-files-found: ignore
 
       - name: Upload the pushed digest
         run: |
@@ -580,3 +603,39 @@ jobs:
           PY
 
           gh release edit "$TAG" --notes-file next.md
+
+  triage:
+    name: Trivy triage record
+    # The record half of S3.2 (`docs/docker.md` → Publishing). The gate itself
+    # is the per-leg Trivy gate above; this job never gates — it folds the
+    # four legs' JSON reports into one standing issue, so unfixable findings
+    # are recorded rather than silently dropped.
+    #
+    # `if: always()`: when a fixable finding fails a gate the merge job is
+    # skipped, and the record must still show what the scan saw — including
+    # the fixable finding that stopped the build.
+    needs: [basic-build, enhanced-build]
+    if: always()
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read   # checkout: .github/scripts/trivy_triage.py
+      issues: write    # create/update the standing triage record issue
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Download the Trivy reports
+        # No reports when every leg failed before the scan; the script below
+        # then leaves the record untouched instead of failing the job.
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          pattern: trivy-*
+          path: trivy-reports
+          merge-multiple: true
+
+      - name: Update the triage record issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/trivy_triage.py --reports-dir trivy-reports
