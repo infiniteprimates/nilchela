@@ -170,9 +170,28 @@ jobs:
           # Capture everything `helm push` prints: the manifest digest is what
           # cosign signs, and Helm writes it as a `Digest: sha256:...` line on
           # the registry client's writer (stderr on some Helm versions, so both
-          # streams go through tee). Under pipefail a failed push fails the
-          # step here, before the digest is read.
-          helm push "${tgz}" "${CHART_REPO}" 2>&1 | tee "${RUNNER_TEMP}/push.txt"
+          # streams go through tee).
+          #
+          # GHCR intermittently answers 404 for a manifest it has just accepted,
+          # failing the push at ORAS's Tag step with `failed to perform "Tag"
+          # on destination: sha256:...: not found` (seen 2026-12-22, chart 0.3.1,
+          # run 51181797535). It is a read-after-write miss on the registry side,
+          # not a bad package or credential: retry that exact error a few times
+          # with backoff, and fail at once on anything else. Under pipefail a
+          # failed push still fails this line, before the digest is read.
+          attempt=1
+          while true; do
+            if helm push "${tgz}" "${CHART_REPO}" 2>&1 | tee "${RUNNER_TEMP}/push.txt"; then
+              break
+            fi
+            if [ "${attempt}" -ge 4 ] \
+              || ! grep -q 'failed to perform "Tag" on destination:.*not found' "${RUNNER_TEMP}/push.txt"; then
+              exit 1
+            fi
+            echo "::warning::GHCR missed the manifest it just accepted (attempt ${attempt}/4); retrying in $((attempt * 10))s"
+            sleep $((attempt * 10))
+            attempt=$((attempt + 1))
+          done
           digest="$(awk '/^Digest: /{print $2; exit}' "${RUNNER_TEMP}/push.txt")"
           if [ -z "${digest}" ]; then
             echo "::error::helm push did not print a manifest digest; the chart was pushed but cannot be signed"
