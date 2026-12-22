@@ -72,6 +72,16 @@ python3 docker/enhanced/rebase.py v0.10.0
 
 `--check` is also what the `Enhanced Pin` PR check runs.
 
+An upstream release does not need a hand-run check: the daily
+[`nilchela-upstream-watch.yaml`](../.github/workflows/nilchela-upstream-watch.yaml)
+watcher runs `rebase.py <new-tag>` when `zeroclaw-labs/zeroclaw` publishes a
+release newer than the pin and opens an issue for that release (once — an
+existing issue for the tag, open or closed, suppresses further reports). The
+issue carries the pinned vs new commit, whether `enhanced.patch` applies
+cleanly (or the rejected hunk on conflict), and the upstream
+`Dockerfile.debian` diff. The watcher does not push a branch or open a PR —
+the bump PR is made from the issue under normal review.
+
 ### Build the enhanced image
 
 [`docker/enhanced/build_local.py`](../docker/enhanced/build_local.py) runs the

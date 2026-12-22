@@ -35,6 +35,15 @@ reading them:
 4. Assert the checked-out commit equals the pin.
 5. Apply `enhanced.patch` to `Dockerfile.debian`, then build.
 
+The daily upstream watcher (`nilchela-upstream-watch.yaml`) runs the same
+assertion's bump mode — `rebase.py <new-tag>` — when upstream publishes a
+release newer than the pin, and opens an issue for that release (one per tag,
+open or closed). The issue carries the pinned vs new commit, whether
+`enhanced.patch` applies cleanly or the rejected hunk on conflict, and the
+upstream `Dockerfile.debian` diff. It never pushes a branch or opens a PR; the
+bump PR is made from the issue under normal review. A conflict is reported
+with the rejected hunk shown — never silently skipped.
+
 ## The runtime stage is ours
 
 `enhanced.patch` appends a `binaries` stage to upstream's Dockerfile: it
