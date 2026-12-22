@@ -5,7 +5,8 @@ The daily `Nilchela Upstream Watch` workflow runs this script. It:
 
   1. reads the pinned upstream release from `docker/enhanced/pin.json`,
   2. picks the newest published, non-prerelease upstream tag newer than the pin
-     (or uses `--tag` for a manual/test run),
+     (or uses `--tag` for a manual/test run; a `--tag` older than the pin is
+     rendered as a probe — "not an update" — not an update offer),
   3. stops if an issue the watcher itself filed exists for that release (open
      or closed; a stranger's issue with the same title does not count),
   4. runs `docker/enhanced/rebase.py <new-tag>` to test whether
@@ -131,8 +132,14 @@ def pick_target(pin_tag: str, repo: str, override: str) -> str | None:
     return max(newer, key=semver_key)
 
 
-def issue_title(tag: str, conflict: bool) -> str:
-    title = f"{TITLE_PREFIX} {tag} update available"
+def issue_title(tag: str, conflict: bool, older: bool = False) -> str:
+    # A manual `--tag` override may name a tag older than the pin (e.g. to
+    # exercise the conflict path). That is a probe, not an update offer: the
+    # title must not say "update available" when the tag is a downgrade.
+    if older:
+        title = f"{TITLE_PREFIX} {tag} manual probe (older than pin)"
+    else:
+        title = f"{TITLE_PREFIX} {tag} update available"
     if conflict:
         title += " — enhanced.patch conflict"
     return title
@@ -174,17 +181,40 @@ def clip(text: str, limit: int) -> str:
 
 
 def render_body(*, old_tag: str, old_commit: str, new_tag: str, new_commit: str,
-                upstream_diff: str, conflict_text: str, run_url: str) -> str:
-    lines = [
-        ISSUE_MARKER.format(tag=new_tag),
-        f"Upstream `zeroclaw-labs/zeroclaw` published **`{new_tag}`** "
-        f"(`{new_commit}`), newer than the pinned **`{old_tag}`** "
-        f"(`{old_commit}`).",
-        "",
-        "The S3.3 upstream watcher filed this issue instead of pushing a branch: "
-        "the bump is made from here as a normal reviewed PR.",
-        "",
-        "| what | pinned | upstream |",
+                upstream_diff: str, conflict_text: str, run_url: str,
+                older: bool = False) -> str:
+    if older:
+        # Manual `--tag` override naming a tag older than the pin: a diagnostic
+        # probe. Calling it an "update available" would be false, and the bump
+        # steps below would be a downgrade recipe.
+        head = [
+            ISSUE_MARKER.format(tag=new_tag),
+            f"Manual `workflow_dispatch` probe: upstream `zeroclaw-labs/zeroclaw` "
+            f"**`{new_tag}`** (`{new_commit}`) is **older** than the pinned "
+            f"**`{old_tag}`** (`{old_commit}`). This is **not an update** — no bump "
+            "is proposed; the run was dispatched with an explicit `tag` input to "
+            "exercise the watcher against that release.",
+            "",
+            "The S3.3 upstream watcher filed this issue to record the probe.",
+            "",
+            "| what | pinned | probed |",
+        ]
+        target_word = "probed"
+    else:
+        head = [
+            ISSUE_MARKER.format(tag=new_tag),
+            f"Upstream `zeroclaw-labs/zeroclaw` published **`{new_tag}`** "
+            f"(`{new_commit}`), newer than the pinned **`{old_tag}`** "
+            f"(`{old_commit}`).",
+            "",
+            "The S3.3 upstream watcher filed this issue instead of pushing a branch: "
+            "the bump is made from here as a normal reviewed PR.",
+            "",
+            "| what | pinned | upstream |",
+        ]
+        target_word = "new"
+
+    lines = head + [
         "|---|---|---|",
         f"| `docker/enhanced/pin.json` tag | `{old_tag}` | `{new_tag}` |",
         f"| pinned commit | `{old_commit}` | `{new_commit}` |",
@@ -197,11 +227,18 @@ def render_body(*, old_tag: str, old_commit: str, new_tag: str, new_commit: str,
     ]
 
     if conflict_text:
-        lines += [
+        conflict_line = (
             "**Conflict — `docker/enhanced/enhanced.patch` does not apply cleanly "
-            "to the new upstream `Dockerfile.debian`.** `rebase.py` left "
-            "`pin.json` untouched. Rebase the patch onto the new Dockerfile "
-            "(never drop hunks), then apply the version bumps.",
+            f"to the {target_word} upstream `Dockerfile.debian`.** `rebase.py` left "
+            "`pin.json` untouched."
+        )
+        if not older:
+            conflict_line += (
+                " Rebase the patch onto the new Dockerfile (never drop hunks), "
+                "then apply the version bumps."
+            )
+        lines += [
+            conflict_line,
             "",
             "```",
             clip(conflict_text, CONFLICT_LIMIT),
@@ -210,29 +247,44 @@ def render_body(*, old_tag: str, old_commit: str, new_tag: str, new_commit: str,
         ]
     else:
         lines += [
-            "Clean — `docker/enhanced/enhanced.patch` applies cleanly to the new "
-            "upstream `Dockerfile.debian`.",
+            f"Clean — `docker/enhanced/enhanced.patch` applies cleanly to the "
+            f"{target_word} upstream `Dockerfile.debian`.",
             "",
         ]
 
-    lines += ["## Upstream `Dockerfile.debian` diff", ""]
+    diff_heading = "## Upstream `Dockerfile.debian` diff"
+    if older:
+        diff_heading += " (pinned → probed)"
+    lines += [diff_heading, ""]
     if upstream_diff.strip():
         diff = clip(upstream_diff.rstrip("\n"), DIFF_LIMIT)
         lines += ["```diff", diff, "```"]
     else:
         lines += ["`Dockerfile.debian` is unchanged between the two pins."]
 
+    if older:
+        next_lines = [
+            "## Next steps",
+            "",
+            f"None — `{new_tag}` is older than the pinned `{old_tag}`; this issue "
+            "records the probe only and can be closed.",
+        ]
+    else:
+        next_lines = [
+            "## Next steps",
+            "",
+            f"- [ ] Run `python3 docker/enhanced/rebase.py {new_tag}` — a clean apply "
+            "moves `docker/enhanced/pin.json`; on conflict, fix `enhanced.patch` "
+            "first.",
+            f"- [ ] Update `docker/basic/Dockerfile` `ARG ZEROCLAW_VERSION` to "
+            f"`{new_tag[1:]}` and the `NOTICE` version references (`NOTICE` and the "
+            "byte-identical `charts/nilchela/NOTICE`).",
+            "- [ ] Open the bump PR — the `Enhanced Pin` check verifies pin and patch.",
+        ]
+
     lines += [
         "",
-        "## Next steps",
-        "",
-        f"- [ ] Run `python3 docker/enhanced/rebase.py {new_tag}` — a clean apply "
-        "moves `docker/enhanced/pin.json`; on conflict, fix `enhanced.patch` "
-        "first.",
-        f"- [ ] Update `docker/basic/Dockerfile` `ARG ZEROCLAW_VERSION` to "
-        f"`{new_tag[1:]}` and the `NOTICE` version references (`NOTICE` and the "
-        "byte-identical `charts/nilchela/NOTICE`).",
-        "- [ ] Open the bump PR — the `Enhanced Pin` check verifies pin and patch.",
+        *next_lines,
         "",
         "---",
         "Reported by the `Nilchela Upstream Watch` workflow"
@@ -293,6 +345,10 @@ def main() -> int:
         say(f"already pinned at {old_tag} — nothing to do")
         summary_line(f"Upstream watch: already pinned at {old_tag}")
         return 0
+    # `--tag` bypasses pick_target's "newer than the pin" filter, so a manual
+    # dispatch can name an older tag (to exercise the conflict path). Record
+    # that so the issue says "probe", not "update available".
+    older = semver_key(target) < semver_key(old_tag)
 
     if args.repo:
         existing = existing_issue(args.repo, target)
@@ -358,12 +414,14 @@ def main() -> int:
     body = render_body(
         old_tag=old_tag, old_commit=old_commit, new_tag=target,
         new_commit=new_commit, upstream_diff=upstream_diff,
-        conflict_text=conflict_text, run_url=run_url,
+        conflict_text=conflict_text, run_url=run_url, older=older,
     )
-    title = issue_title(target, bool(conflict_text))
+    title = issue_title(target, bool(conflict_text), older=older)
     url = create_issue(args.repo, title, body, args.dry_run)
 
     state = "patch conflict" if conflict_text else "patch applies cleanly"
+    if older:
+        state = f"manual probe of older tag {target} — {state}"
     summary_line(f"Upstream {target}: {state}" + (f" — {url}" if url else ""))
     return 0
 
