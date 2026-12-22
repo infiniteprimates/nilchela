@@ -6,7 +6,8 @@ The daily `Nilchela Upstream Watch` workflow runs this script. It:
   1. reads the pinned upstream release from `docker/enhanced/pin.json`,
   2. picks the newest published, non-prerelease upstream tag newer than the pin
      (or uses `--tag` for a manual/test run),
-  3. stops if an issue already exists for that release (open or closed),
+  3. stops if an issue the watcher itself filed exists for that release (open
+     or closed; a stranger's issue with the same title does not count),
   4. runs `docker/enhanced/rebase.py <new-tag>` to test whether
      `docker/enhanced/enhanced.patch` still applies — clean, or the rejected
      hunk on conflict — and collects the upstream `Dockerfile.debian` diff,
@@ -20,8 +21,9 @@ it under the usual review. The workflow's GITHUB_TOKEN needs only
 `contents: read` and `issues: write`, so no credential with push access is
 stored or used.
 
-Idempotent per release: an issue whose title names the tag — open OR closed —
-makes the run a no-op, so each upstream release is reported at most once. The
+Idempotent per release: a watcher-filed issue whose title names the tag — open
+OR closed — makes the run a no-op, so each upstream release is reported at
+most once; only an issue authored by the workflow's own token counts. The
 workflow runs under a concurrency group, so two runs cannot race.
 
 Requires Python 3 (stdlib only), git, and `gh` (GH_TOKEN with `issues: write`
@@ -43,6 +45,13 @@ from pathlib import Path
 TAG_RE = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
 TITLE_PREFIX = "Upstream ZeroClaw"
 ISSUE_MARKER = "<!-- nilchela-upstream-watch: {tag} -->"
+
+# The author of an issue the workflow's own GITHUB_TOKEN created — `gh` renders
+# that bot's login as `app/github-actions`. Only such an issue counts as
+# "already reported": nilchela is public, so anyone could otherwise pre-file an
+# issue titled for a future tag and silence the watcher for that release.
+# If the workflow's credential ever changes, this constant must follow.
+WATCHER_AUTHOR = "app/github-actions"
 
 # GitHub's issue body limit is 65536 characters; leave room for the surrounding
 # text and truncate the two embedded blocks independently (the full text is in
@@ -135,23 +144,25 @@ def tag_title_prefix(tag: str) -> str:
 
 
 def existing_issue(repo: str, tag: str) -> dict | None:
-    """An issue (open OR closed) already filed for this release, if any.
+    """An issue (open OR closed) the watcher itself filed for this release.
 
-    Narrowed server-side with the issues search (`in:title` phrase) so the
-    call does not list the whole tracker; the exact title-prefix check below
-    is what decides. The search index tokenises the title (`v0.9.2` is the
-    tokens `v0 9 2`, so it does not match `v0.9.20`) and can lag a
-    just-created issue by a few seconds — hence the workflow's concurrency
-    group and the exact match, not the search alone, carry idempotency.
+    Narrowed server-side with the issues search (`author:` + `in:title`
+    phrase) so the call does not list the whole tracker; the exact title and
+    author checks below are what decide — the search index tokenises the
+    title (`v0.9.2` is the tokens `v0 9 2`, so it does not match `v0.9.20`)
+    and can lag a just-created issue by a few seconds. The author gate is
+    what stops a stranger pre-filing an issue for a future tag.
     """
     out = gh(
         "issue", "list", "--repo", repo, "--state", "all", "--limit", "100",
-        "--search", f'in:title "{TITLE_PREFIX} {tag}"',
-        "--json", "number,title,state,url",
+        "--search",
+        f'author:{WATCHER_AUTHOR} in:title "{TITLE_PREFIX} {tag}"',
+        "--json", "number,title,state,url,author",
     )
     prefix = tag_title_prefix(tag)
     for issue in json.loads(out or "[]"):
-        if issue.get("title", "").startswith(prefix):
+        if (issue.get("title", "").startswith(prefix)
+                and (issue.get("author") or {}).get("login") == WATCHER_AUTHOR):
             return issue
     return None
 
