@@ -1,0 +1,65 @@
+# Upstream ZeroClaw release watcher (S3.3).
+#
+# Daily: when zeroclaw-labs/zeroclaw publishes a release newer than the pin in
+# docker/enhanced/pin.json, open an ISSUE for that release (once per tag; an
+# existing issue, open or closed, suppresses further reports). The issue carries:
+#   - the pinned vs new tag and commit
+#   - whether docker/enhanced/enhanced.patch still applies (clean, or the
+#     rejected hunk on conflict)
+#   - the upstream Dockerfile.debian diff
+#
+# The job never commits, pushes a branch or opens a PR: the issue is the
+# proposal, and the bump PR is made from it under normal review. It uses the
+# workflow's own GITHUB_TOKEN (contents: read, issues: write) — no stored App
+# key and no credential with push access.
+#
+# HUMAN-COMMITTED BY DESIGN. The GitHub App has no `workflows` permission, so
+# an agent cannot create or update this file.
+name: Nilchela Upstream Watch
+
+on:
+  schedule:
+    # Daily 07:00 UTC.
+    - cron: "0 7 * * *"
+  # Manual run; `tag` reports a specific upstream tag (used to exercise the
+  # conflict path, e.g. an older tag the patch no longer applies to).
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Upstream tag to report (default: latest release newer than the pin)"
+        required: false
+        type: string
+
+# One watcher run at a time: two runs must not file duplicate issues.
+concurrency:
+  group: nilchela-upstream-watch
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  watch:
+    name: Watch upstream releases
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Check upstream and open the update issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPSTREAM_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [ -n "${UPSTREAM_TAG}" ]; then
+            args+=(--tag "${UPSTREAM_TAG}")
+          fi
+          python3 .github/scripts/upstream_watch.py "${args[@]}"
