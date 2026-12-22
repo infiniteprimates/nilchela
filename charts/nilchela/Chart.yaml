@@ -10,12 +10,12 @@ type: application
 # change to the values interface is a minor bump: 0.1.0 renamed `storage` to
 # `volumes.required` and added `volumes.extra`; 0.3.0 added the `variant` enum
 # and froze `image.repository` / `image.tag` under the preset variants.
-version: 0.3.0
+version: 0.3.1
 
 # Application version — the nilchela IMAGE version this chart deploys by
 # default. An empty `image.tag` in values.yaml means this value;
 # tests/chart_contract.py fails the build if the two drift.
-appVersion: 0.1.10
+appVersion: 0.1.11
 
 # The bjw-s `common` library requires Kubernetes >= 1.31 -- read off the
 # dependency's own Chart.yaml (`common` 5.2.1 declares `>=1.31.0-0`), not
@@ -61,15 +61,18 @@ annotations:
   # resolves the first, `variant: enhanced` the second. A `custom` image is the
   # deployer's and outside this annotation's claim. The tags are appVersion —
   # a third copy of that number in the chart, so chart_contract.py asserts the
-  # annotation matches appVersion for both images.
+  # annotation matches appVersion for both images. It has to be a literal: Helm
+  # reads Chart.yaml as plain YAML, never through the template engine, so a
+  # `{{ .Chart.AppVersion }}` here would ship verbatim and give Artifact Hub a
+  # tag that does not exist.
   artifacthub.io/images: |
     - name: nilchela
-      image: ghcr.io/infiniteprimates/nilchela:0.1.10
+      image: ghcr.io/infiniteprimates/nilchela:0.1.11
       platforms:
         - linux/amd64
         - linux/arm64
     - name: nilchela-enhanced
-      image: ghcr.io/infiniteprimates/nilchela-enhanced:0.1.10
+      image: ghcr.io/infiniteprimates/nilchela-enhanced:0.1.11
       platforms:
         - linux/amd64
         - linux/arm64
