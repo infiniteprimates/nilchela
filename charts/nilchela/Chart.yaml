@@ -61,7 +61,10 @@ annotations:
   # resolves the first, `variant: enhanced` the second. A `custom` image is the
   # deployer's and outside this annotation's claim. The tags are appVersion —
   # a third copy of that number in the chart, so chart_contract.py asserts the
-  # annotation matches appVersion for both images.
+  # annotation matches appVersion for both images. It has to be a literal: Helm
+  # reads Chart.yaml as plain YAML, never through the template engine, so a
+  # `{{ .Chart.AppVersion }}` here would ship verbatim and give Artifact Hub a
+  # tag that does not exist.
   artifacthub.io/images: |
     - name: nilchela
       image: ghcr.io/infiniteprimates/nilchela:0.1.11
