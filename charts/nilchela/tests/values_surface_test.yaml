@@ -29,7 +29,7 @@ tests:
     asserts:
       - equal:
           path: spec.template.spec.containers[0].image
-          value: ghcr.io/infiniteprimates/nilchela:0.1.10
+          value: ghcr.io/infiniteprimates/nilchela:0.1.11
 
   - it: the enhanced variant selects the enhanced repository at appVersion
     set:
@@ -40,7 +40,7 @@ tests:
     asserts:
       - equal:
           path: spec.template.spec.containers[0].image
-          value: ghcr.io/infiniteprimates/nilchela-enhanced:0.1.10
+          value: ghcr.io/infiniteprimates/nilchela-enhanced:0.1.11
 
   - it: the custom variant honours image.repository and image.tag
     set:
@@ -65,7 +65,7 @@ tests:
     asserts:
       - equal:
           path: spec.template.spec.containers[0].image
-          value: registry.example.com/own/nilchela:0.1.10
+          value: registry.example.com/own/nilchela:0.1.11
 
   # The refusals live in tests/chart_contract.py (check_variants): the schema
   # validates before a template runs, and helm-unittest fails the whole test on
